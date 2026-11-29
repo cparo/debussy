@@ -36,6 +36,13 @@ when you are about to:
   *(tags: `product`, `stakeholder`)*
 
 
+## Breaking Changes
+
+A breaking change (a persisted format, parameter names, saved settings, behaviour) ships without a
+migration when everything it breaks is newer than the last release (the newest
+`docs/releases/vX.Y.Z.md`). Anything that shipped in a release keeps working: give that change a
+migration. Either way, the PR description calls out the breaking change.
+
 ## Documentation Boundaries
 
 The documents listed in the table below carry project knowledge. Writing into the wrong one would
