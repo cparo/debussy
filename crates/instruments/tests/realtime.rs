@@ -1,6 +1,7 @@
 //! The synthesizer run in a processing graph from an event source, every block inside the
 //! real-time guard: note timing, release, voice stealing, pitch bend, velocity, reset and every
-//! parameter's range; and the note display's preview against the synth it pictures.
+//! parameter's range; and the note display's preview against the synth it pictures. The FM
+//! synthesizer runs under the same guard.
 
 use std::error::Error as StdError;
 
@@ -29,8 +30,13 @@ struct Rig {
 impl Rig {
     /// A synth with each `(name, value)` set before it is added.
     fn new(settings: &[(&str, f32)]) -> Result<Self, Box<dyn StdError>> {
+        Rig::of("synth", settings)
+    }
+
+    /// An instrument of kind `kind` with each `(name, value)` set before it is added.
+    fn of(kind: &str, settings: &[(&str, f32)]) -> Result<Self, Box<dyn StdError>> {
         let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
-        let node = instrument("synth").ok_or("no synth")?;
+        let node = instrument(kind).ok_or("no such instrument")?;
         for parameter in node.parameters() {
             if let Some((_, value)) = settings.iter().find(|(n, _)| *n == parameter.info().name) {
                 parameter.set(*value);
@@ -265,7 +271,13 @@ fn test_reset_silences_at_once_and_releases_the_pedal() -> TestResult {
 
 #[test]
 fn test_every_parameter_at_its_limits_plays_finite_bounded_audio() -> TestResult {
-    let rig = Rig::new(&[])?;
+    every_parameter_at_its_limits("synth")
+}
+
+/// Every parameter of instrument kind `kind` at its minimum and its maximum plays a chord as
+/// finite, bounded audio, and a reset silences it.
+fn every_parameter_at_its_limits(kind: &str) -> TestResult {
+    let rig = Rig::of(kind, &[])?;
     let infos: Vec<_> = rig
         .graph
         .parameters(rig.synth)
@@ -282,7 +294,7 @@ fn test_every_parameter_at_its_limits_plays_finite_bounded_audio() -> TestResult
     ];
     for info in &infos {
         for value in [info.min, info.max] {
-            let mut rig = Rig::new(&[(&info.name, value)])?;
+            let mut rig = Rig::of(kind, &[(&info.name, value)])?;
             rig.parameter(&info.name)?.set(value);
             let out = rig.render(6_144, &chord)?;
             assert!(out.iter().all(|s| s.is_finite()), "{} = {value}", info.name);
@@ -343,8 +355,14 @@ fn test_parameters_change_while_playing_without_a_jump() -> TestResult {
 
 /// The synth's default values with each `(name, value)` of `settings` set, in declaration order.
 fn values(settings: &[(&str, f32)]) -> Result<Vec<f32>, Box<dyn StdError>> {
-    Ok(parameter_infos("synth")
-        .ok_or("no synth")?
+    values_of("synth", settings)
+}
+
+/// Instrument kind `kind`'s default values with each `(name, value)` of `settings` set, in
+/// declaration order.
+fn values_of(kind: &str, settings: &[(&str, f32)]) -> Result<Vec<f32>, Box<dyn StdError>> {
+    Ok(parameter_infos(kind)
+        .ok_or("no such instrument")?
         .iter()
         .map(|info| {
             settings
@@ -535,6 +553,103 @@ fn test_render_matches_the_live_synth_with_noise() -> TestResult {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let gate_off = (curve.gate_off() * RATE as f32).round() as usize;
     let mut rig = Rig::new(&settings)?;
+    let frames = samples.len().div_ceil(BLOCK) * BLOCK;
+    let out = rig.render(frames, &[(0, on(69, 127)?), (gate_off, off(69)?)])?;
+    assert!(peak(samples) > 0.01);
+    assert_eq!(&out[..samples.len()], samples);
+    Ok(())
+}
+
+/// A plain FM patch: algorithm 32 with operator 1 alone at 0 dB, a flat envelope released over
+/// 50 ms, and 0 dB gain.
+const FM_PLAIN: &[(&str, f32)] = &[
+    ("algorithm", 31.0),
+    ("op 1 time 1", 0.001),
+    ("op 1 level 1", 0.0),
+    ("op 1 level 2", 0.0),
+    ("op 1 level 3", 0.0),
+    ("op 1 time 4", 0.05),
+    ("op 2 level", -96.0),
+    ("op 3 level", -96.0),
+    ("op 4 level", -96.0),
+    ("op 5 level", -96.0),
+    ("op 6 level", -96.0),
+    ("op 2 time 4", 0.05),
+    ("op 3 time 4", 0.05),
+    ("op 4 time 4", 0.05),
+    ("op 5 time 4", 0.05),
+    ("op 6 time 4", 0.05),
+    ("gain", 0.0),
+];
+
+#[test]
+fn test_fm_note_on_off_and_a_parameter_change_mid_block() -> TestResult {
+    let mut rig = Rig::of("fm", FM_PLAIN)?;
+    let at = 300;
+    let out = rig.render(4 * BLOCK, &[(at, on(69, 127)?)])?;
+    assert!(out[..at].iter().all(|&s| s == 0.0), "sound before the note");
+    assert!(peak(&out[at..]) > 0.9, "no sound after the note");
+    let held = rig.render(4_096, &[])?;
+    assert!(
+        (frequency(&held) - 440.0).abs() < 1.0,
+        "{}",
+        frequency(&held)
+    );
+    // A modulator raised while the note holds: brighter, no step past full scale.
+    rig.parameter("op 2 level")?.set(-6.0);
+    rig.parameter("algorithm")?.set(0.0);
+    let changed = rig.render(2_048, &[(64, on(64, 90)?)])?;
+    assert!(changed.iter().all(|s| s.is_finite() && s.abs() <= 3.0));
+    let out = rig.render(24_000, &[(0, off(69)?), (0, off(64)?)])?;
+    assert!(
+        peak(&out[out.len() - 1_024..]) == 0.0,
+        "still sounding after release"
+    );
+    Ok(())
+}
+
+#[test]
+fn test_fm_seventeenth_note_steals_and_reset_silences() -> TestResult {
+    let mut rig = Rig::of("fm", &[FM_PLAIN, &[("voices", 16.0)]].concat())?;
+    let notes: Result<Vec<_>, _> = (0..17)
+        .map(|i| on(40 + i, 100).map(|m| (i as usize * 64, m)))
+        .collect();
+    let out = rig.render(4_096, &notes?)?;
+    assert!(out.iter().all(|s| s.is_finite()));
+    rig.runner.reset();
+    assert_eq!(peak(&rig.render(BLOCK, &[])?), 0.0);
+    Ok(())
+}
+
+#[test]
+fn test_fm_every_parameter_at_its_limits_plays_finite_bounded_audio() -> TestResult {
+    every_parameter_at_its_limits("fm")
+}
+
+#[test]
+fn test_fm_render_matches_the_live_synth() -> TestResult {
+    // The LFO on pitch and amplitude with a delay, feedback, a fixed operator, key scaling and
+    // settings the preview ignores.
+    let settings = [
+        ("lfo pitch depth", 0.3),
+        ("lfo amp depth", 0.5),
+        ("lfo delay", 0.2),
+        ("op 1 amp mod", 1.0),
+        ("feedback", 0.7),
+        ("op 6 level", -10.0),
+        ("op 4 mode", 1.0),
+        ("op 2 left depth", 24.0),
+        ("op 1 rate scaling", 0.5),
+        ("voices", 3.0),
+        ("op 1 velocity", 0.2),
+    ];
+    let curve = note_curve("fm", &values_of("fm", &settings)?, RATE).ok_or("no curve")?;
+    let note = curve.render();
+    let samples = note.samples();
+    // Under ten seconds at 48 kHz.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let gate_off = (curve.gate_off() * RATE as f32).round() as usize;
+    let mut rig = Rig::of("fm", &settings)?;
     let frames = samples.len().div_ceil(BLOCK) * BLOCK;
     let out = rig.render(frames, &[(0, on(69, 127)?), (gate_off, off(69)?)])?;
     assert!(peak(samples) > 0.01);

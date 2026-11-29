@@ -85,6 +85,78 @@ mono, the same signal on both channels.
 The design follows [ADR-0148](../adrs/0148-the-synth-s-oscillators-use-minblep-with-polyblep.md)
 and [ADR-0149](../adrs/0149-the-synthesizer-is-a-fixed-pool-of-two-oscillator.md).
 
+## FM synthesizer
+
+`instruments::Fm`, kind id `fm`, shown as **FM Synthesizer**: a polyphonic six-operator FM
+synthesizer. Event input 0 takes notes on any channel; stereo output 0 carries the voices summed to
+mono, the same signal on both channels. Its names and interface carry no trademark, and it ships
+one original default patch and no factory patches.
+
+- **Voices.** The Synthesizer's pool, notes, stealing, sustain pedal and pitch bend, with 16
+  voices and the same `voices`, `bend range` and `gain` parameters. The pool's amplitude envelope
+  only gates the voice (attack 1 ms, sustain 1, release 3 ms) and does not scale the sound. A
+  voice is sounding while any carrier's envelope is running or rests above −96 dB; its loudness
+  is the loudest carrier envelope's.
+- **Operators.** Six sine operators per voice, each an f64 phase accumulator read as
+  `amplitude · sin(2π · (phase + modulation))`. An operator's modulation, in cycles, is 2 times
+  the sum of its modulators' outputs (4π radians at full amplitude); operators are computed from 6
+  down to 1. On the algorithm's feedback operator it also takes `feedback · 0.25` times the sum of
+  the feedback source's last two outputs (π radians at full feedback and amplitude).
+- **Algorithms.** `algorithm` (1 to 32, stopped-only) picks a fixed topology of the classic
+  six-operator chart: each operator's modulators, the carriers summed into the output, and one
+  feedback path, which is self-feedback except algorithm 4 (operator 4 to 6) and algorithm 6
+  (operator 5 to 6). The table is `fm::algorithms::ALGORITHMS`.
+- **Frequency.** In `ratio` mode an operator plays `note · op N ratio · 2^(op N detune / 1200)`,
+  where the note is in 12-TET from A4 = 440 Hz and is the key plus `transpose`, the pitch bend, the
+  pitch envelope and the LFO, in semitones. In `fixed` mode it plays `op N fixed` Hz times the
+  detune, whatever the key, bend, pitch envelope or LFO. `op N ratio` is enabled only in ratio
+  mode and `op N fixed` only in fixed mode.
+- **Amplitude.** In dB: the operator's envelope plus `op N level` plus its keyboard level
+  offset, capped at 0 dB and silent at −96 dB or below; as a gain, times
+  `1 − op N velocity · (1 − velocity)` and `1 − op N amp mod · tremolo`.
+- **Envelopes.** Each operator has a `modulation::RateLevel` envelope in dB, and the voice one in
+  semitones for pitch. A gate-on runs from the current level to level 1 over time 1, to level 2
+  over time 2, to level 3 over time 3, and holds; a gate-off runs to level 4 over time 4. Each
+  segment is a straight line in the envelope's unit and takes its time, divided by the keyboard
+  rate scale, whatever distance it covers. A segment that has started keeps its course when the
+  times or levels change; a held envelope slews to a new level 3 at 9600 units per second. An
+  envelope at rest moves to its level 4 as set. With `osc key sync` on, a note restarts the
+  operators' phases and clears the feedback.
+- **Keyboard scaling.** The level offset is the curve on the key's side of `op N break point`:
+  `−lin` and `+lin` are `∓depth · x`, `−exp` and `+exp` are
+  `∓depth · (2^(4x) − 1) / 15`, where `x` is the distance in semitones over 48, at most 1. The
+  rate scale is `2^(op N rate scaling · (key − 60) / 24)`. Both are set when a note starts and at
+  every block.
+- **LFO.** One `modulation::Lfo` shared by all voices, its phase reset by `reset` and, with
+  `lfo key sync` on, by every note-on. Per voice, its depth is 0 for the first half of `lfo delay`
+  after the note-on and rises linearly to full at the delay. It moves pitch by
+  `lfo · lfo pitch depth · pitch mod sensitivity · 12` semitones, and sets
+  `tremolo = lfo amp depth · (1 − lfo) / 2`.
+- **Parameters.** Read once per block; continuous ones are ramped (`op N ratio` in log2,
+  `op N fixed` in log2 Hz). The choices (`algorithm`, `op N mode`, `op N left curve`,
+  `op N right curve`, `lfo shape`), toggles (`osc key sync`, `lfo key sync`) and whole numbers
+  (`transpose`, `op N break point`, `voices`) are stepped and take effect at the next block; every
+  other parameter is automatable. Envelope times, levels, keyboard scaling depths and
+  `lfo delay` are read per block, unramped.
+
+  | Group | Parameters |
+  |---|---|
+  | algorithm | algorithm (1–32), feedback (0–1), osc key sync, transpose (±24 st) |
+  | pitch envelope | pitch time 1–4 (1 ms–40 s), pitch level 1–4 (±48 st) |
+  | lfo | lfo rate (0.01–50 Hz), lfo delay (0–5 s), lfo shape (triangle, saw down, saw up, square, sine, sample and hold), lfo key sync, lfo pitch depth, lfo amp depth, pitch mod sensitivity (0–1) |
+  | operator N (1–6) | op N mode (ratio, fixed), op N ratio (0.5–32), op N fixed (1 Hz–10 kHz), op N detune (±50 cents), op N level (−96 to 0 dB), op N velocity, op N amp mod (0–1) |
+  | operator N envelope | op N time 1–4 (1 ms–40 s), op N level 1–4 (−96 to 0 dB) |
+  | operator N key scaling | op N break point (note 0–127), op N left depth, op N right depth (0–48 dB), op N left curve, op N right curve, op N rate scaling (0–1) |
+  | (none) | bend range (0–24 st), voices (1–16), gain (−48 to +12 dB) |
+- **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
+  LFO returns to phase 0.
+- **Dialog rows.** The algorithm, pitch envelope and LFO groups are in row 0; operator *N*'s three
+  groups are in row *N*, so the operators line up as a table, the first captioned "Operators".
+- **Display.** Its dialog shows one note it plays, as described in
+  `docs/architecture/effect-displays.md` "Synth note display".
+
+The design follows [ADR-0177](../adrs/0177-the-fm-synthesizer-is-six-sine-operators-in-32.md).
+
 ## Sampler
 
 `instruments::Sampler`, kind id `sampler`, shown as **Sampler**: plays the project's own audio

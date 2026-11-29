@@ -128,8 +128,8 @@ event connections alone is refused. Message and buffer types are in the `midi` c
 
 ## Instruments
 
-Notes are voiced by built-in instrument nodes (a synthesizer and a sampler playing the user's own
-audio files) or sent to external MIDI ports. Third-party plug-ins (Audio Units) are not hosted
+Notes are voiced by built-in instrument nodes (a synthesizer, an FM synthesizer and a sampler
+playing the user's own audio files) or sent to external MIDI ports. Third-party plug-ins (Audio Units) are not hosted
 ([ADR-0139](../adrs/0139-midi-starts-with-performance-capture-voiced-by-a.md)).
 
 An instrument is its own node kind with a stable kind id, from the `instruments` crate's registry.

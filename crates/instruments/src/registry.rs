@@ -5,6 +5,7 @@ use signal_graph::{Node, ParameterInfo};
 
 use std::sync::Arc;
 
+use crate::fm::{self, Fm};
 use crate::note_curve::NoteCurve;
 use crate::sampler::{Sampler, Zone};
 use crate::synth::{self, Synth};
@@ -31,6 +32,12 @@ pub struct InstrumentKind {
 /// Every built-in instrument kind, in the order a menu lists them: alphabetical by name.
 pub const INSTRUMENTS: &[InstrumentKind] = &[
     InstrumentKind {
+        id: "fm",
+        name: "FM Synthesizer",
+        build: build_fm,
+        display: Some(fm::note_curve),
+    },
+    InstrumentKind {
         id: "sampler",
         name: "Sampler",
         build: build_empty_sampler,
@@ -43,6 +50,10 @@ pub const INSTRUMENTS: &[InstrumentKind] = &[
         display: Some(synth::note_curve),
     },
 ];
+
+fn build_fm() -> Option<Box<dyn Node>> {
+    Fm::new().ok().map(|s| Box::new(s) as Box<dyn Node>)
+}
 
 fn build_synth() -> Option<Box<dyn Node>> {
     Synth::new().ok().map(|s| Box::new(s) as Box<dyn Node>)

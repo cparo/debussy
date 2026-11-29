@@ -199,4 +199,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0173](0173-a-control-can-be-disabled-by-any-stepped-parameter.md) | A control can be disabled by any stepped parameter | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
 | [ADR-0174](0174-the-synth-sums-a-per-voice-noise-chain-with-its.md) | The synth sums a per-voice noise chain with its own envelopes, velocity and LFO, and a voice stays busy while that chain sounds | Accepted | [Synthesizer](../architecture/instruments.md#synthesizer) |
 | [ADR-0175](0175-a-node-s-group-strips-are-laid-out-in-rows-aligned.md) | A node's group strips are laid out in rows, aligned in columns, with an optional caption strip starting a row | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
+| [ADR-0176](0176-the-fm-synthesizer-s-operators-algorithms-feedback.md) | The FM synthesizer's operators, algorithms, feedback, rate/level envelopes, key scaling and LFO delay may be built in-house | Accepted | [Patent policy](../architecture/patents.md#patent-policy) |
+| [ADR-0177](0177-the-fm-synthesizer-is-six-sine-operators-in-32.md) | The FM synthesizer is six sine operators in 32 fixed algorithms | Accepted | [FM synthesizer](../architecture/instruments.md#fm-synthesizer) |
 

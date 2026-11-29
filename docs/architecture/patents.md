@@ -54,4 +54,10 @@ a one-pole, or two equal-Q state-variable filters in series, changed from rest w
 varispeed playback of whole in-memory samples stepped by the note's ratio to a root key and read
 by 4-point Hermite interpolation, first-match key-range zones without velocity layers or
 round-robin, one-shot or gated playback, choke groups faded over 3 ms, and velocity to gain
-([ADR-0155](../adrs/0155-the-sampler-s-varispeed-playback-zones-one-shot.md)).
+([ADR-0155](../adrs/0155-the-sampler-s-varispeed-playback-zones-one-shot.md)), and the FM
+synthesizer: six sine operators by phase modulation in a fixed table of 32 algorithms, one
+self-feedback operator averaged over its last two outputs, ratio or fixed-frequency operators,
+four-segment rate/level envelopes linear in dB with fixed segment times, keyboard level and rate
+scaling, per-operator velocity sensitivity, and an LFO with a delayed onset and pitch and amplitude
+sensitivities, without formant weighting or switched oscillator segments
+([ADR-0176](../adrs/0176-the-fm-synthesizer-s-operators-algorithms-feedback.md)).

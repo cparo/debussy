@@ -156,6 +156,11 @@ spike.
 
 Under **Instruments** in the **+** menu.
 
+### FM Synthesizer
+
+Builds sounds from six tones that bend each other's pitch: bells, electric pianos, brass and
+metallic textures. See [The FM synthesizer](fm-synth.md) for its controls.
+
 ### Sampler
 
 Plays your own audio files from notes: a recorded instrument across the keyboard, or a drum kit
