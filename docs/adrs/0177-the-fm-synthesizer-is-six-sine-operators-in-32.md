@@ -58,7 +58,8 @@ they had to be fixed before the first release.
 
 ## Consequences
 
-- About 150 parameters, whose names are now permanent keys.
+- About 150 parameters, whose names become permanent keys at the next release. Until then no
+  real projects use them, so they can still change without a migration.
 - With a carrier's level 4 above −96 dB, a released voice keeps sounding until it is stolen, as
   on the hardware.
 - Fixed-frequency operators ignore the pitch envelope and the LFO.

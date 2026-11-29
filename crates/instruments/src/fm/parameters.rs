@@ -1,5 +1,6 @@
 //! The FM synthesizer's parameters (`docs/architecture/instruments.md` "FM synthesizer",
-//! ADR-0177). Their names are the keys saved projects store values by, so they never change.
+//! ADR-0177). Their names are the keys saved projects store values by, so once released they
+//! never change.
 
 use modulation::Shape;
 use signal_graph::{Parameter, ParameterInfo, Scale};
