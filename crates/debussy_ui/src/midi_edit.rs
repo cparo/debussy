@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(instrument_of(session.state(), track), None);
         session.set_instrument(track, "synth")?;
         assert_eq!(instrument_of(session.state(), track), Some("synth"));
-        assert_eq!(instrument_name("synth"), "Synthesizer");
+        assert_eq!(instrument_name("synth"), "Subtractive Synth");
         assert_eq!(instrument_name("from-the-future"), "from-the-future");
         Ok(())
     }

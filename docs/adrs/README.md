@@ -203,4 +203,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0177](0177-the-fm-synthesizer-is-six-sine-operators-in-32.md) | The FM synthesizer is six sine operators in 32 fixed algorithms | Accepted | [FM synthesizer](../architecture/instruments.md#fm-synthesizer) |
 | [ADR-0178](0178-delete-or-backspace-deletes-a-selected-node-node.md) | Delete or Backspace deletes a selected node; node dialogs have no Delete button | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
 | [ADR-0179](0179-a-node-dialog-s-display-stays-fixed-above-its.md) | A node dialog's display stays fixed above its scrolling controls, under a black line | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
+| [ADR-0180](0180-synthesizer-instruments-are-named-by-their-kind-of.md) | Synthesizer instruments are named by their kind of synthesis: FM Synth and Subtractive Synth | Accepted | [Synthesizer](../architecture/instruments.md#synthesizer) |
 

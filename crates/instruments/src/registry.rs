@@ -19,7 +19,7 @@ pub type NoteCurveFn = fn(&[f32], u32) -> Option<NoteCurve>;
 pub struct InstrumentKind {
     /// The stable id saved projects name it by, such as `"synth"`.
     pub id: &'static str,
-    /// The name shown for it, such as `"Synthesizer"`.
+    /// The name shown for it, such as `"Subtractive Synth"`.
     pub name: &'static str,
     /// Builds a new instrument of this kind at its defaults, ready to add to a graph; `None` if
     /// it cannot be made. Allocates.
@@ -33,7 +33,7 @@ pub struct InstrumentKind {
 pub const INSTRUMENTS: &[InstrumentKind] = &[
     InstrumentKind {
         id: "fm",
-        name: "FM Synthesizer",
+        name: "FM Synth",
         build: build_fm,
         display: Some(fm::note_curve),
     },
@@ -45,7 +45,7 @@ pub const INSTRUMENTS: &[InstrumentKind] = &[
     },
     InstrumentKind {
         id: "synth",
-        name: "Synthesizer",
+        name: "Subtractive Synth",
         build: build_synth,
         display: Some(synth::note_curve),
     },

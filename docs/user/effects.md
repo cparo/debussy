@@ -156,7 +156,7 @@ spike.
 
 Under **Instruments** in the **+** menu.
 
-### FM Synthesizer
+### FM Synth
 
 Builds sounds from six tones that bend each other's pitch: bells, electric pianos, brass and
 metallic textures. See [The FM synthesizer](fm-synth.md) for its controls.
@@ -166,7 +166,7 @@ metallic textures. See [The FM synthesizer](fm-synth.md) for its controls.
 Plays your own audio files from notes: a recorded instrument across the keyboard, or a drum kit
 from a folder of samples. See [The sampler](sampler.md) for how to set it up.
 
-### Synthesizer
+### Subtractive Synth
 
 Turns notes into sound. Wire a MIDI track's output to its
 input (the only input a MIDI track can reach) and its output to a mixer or the outputs. Each voice
