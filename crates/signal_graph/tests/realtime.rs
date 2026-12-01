@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use modulation::{Curve, Handle, Point};
 use signal_graph::{CONTROL_PERIOD, Config, Graph, NodeId, Runner};
-use support::{Counter, Gain, Latency, impulse, render, render_playing};
+use support::{Counter, DataProbe, Gain, Latency, impulse, render, render_playing};
 
 #[global_allocator]
 static ALLOCATOR: GuardAllocator = GuardAllocator;
@@ -484,5 +484,124 @@ fn test_curve_is_read_at_the_playhead_while_stopped() -> TestResult {
     let output = render(&mut runner, Some(source), sink, &[1.0; 256], 128)?;
     // Half way along the curve: a gain of 2, reached within the first block.
     assert!(output[127..].iter().all(|&x| (x - 2.0).abs() < 1e-4));
+    Ok(())
+}
+
+/// A graph of a [`DataProbe`] into a mono sink, committed, with the probe given `initial` first
+/// when there is one.
+fn probe_graph(initial: Option<f32>) -> Result<(Graph, Runner, NodeId, NodeId), Box<dyn StdError>> {
+    let (mut graph, runner) = Graph::new(Config::new(RATE, 128))?;
+    let probe = graph.add_node(Box::new(DataProbe::default()));
+    let sink = graph.add_sink(Layout::Mono);
+    graph.connect(probe, 0, sink, 0)?;
+    if let Some(value) = initial {
+        graph.set_node_data(probe, Arc::new(value))?;
+    }
+    graph.commit()?;
+    Ok((graph, runner, probe, sink))
+}
+
+#[test]
+fn test_set_node_data_reaches_a_new_node_before_it_runs() -> TestResult {
+    let (_graph, mut runner, _probe, sink) = probe_graph(Some(100.0))?;
+    let output = render(&mut runner, None, sink, &[0.0; 4], 4)?;
+    assert_eq!(output, [100.0, 101.0, 102.0, 103.0]);
+    Ok(())
+}
+
+#[test]
+fn test_set_node_data_swaps_into_the_running_node_without_allocating() -> TestResult {
+    let (mut graph, mut runner, probe, sink) = probe_graph(Some(100.0))?;
+    render(&mut runner, None, sink, &[0.0; 4], 4)?;
+    let first: Arc<f32> = Arc::new(500.0);
+    let weak_first = Arc::downgrade(&first);
+    graph.set_node_data(probe, first)?;
+    graph.commit()?;
+    // `render` runs every block inside the real-time guard, the swap included.
+    let output = render(&mut runner, None, sink, &[0.0; 4], 4)?;
+    // The node kept its count: the data changed, the node was not replaced.
+    assert_eq!(output, [504.0, 505.0, 506.0, 507.0]);
+    graph.set_node_data(probe, Arc::new(900.0_f32))?;
+    graph.commit()?;
+    render(&mut runner, None, sink, &[0.0; 4], 4)?;
+    assert!(weak_first.upgrade().is_some(), "still in a retired plan");
+    graph.collect();
+    assert!(weak_first.upgrade().is_none(), "dropped by collect");
+    Ok(())
+}
+
+#[test]
+fn test_set_node_data_unchanged_is_not_sent_again() -> TestResult {
+    let data: Arc<f32> = Arc::new(7.0);
+    let weak = Arc::downgrade(&data);
+    let (mut graph, mut runner, probe, sink) = probe_graph(None)?;
+    graph.set_node_data(probe, data)?;
+    graph.commit()?;
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    // Held by the graph and the node only, not by the plans that follow.
+    graph.commit()?;
+    graph.commit()?;
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    graph.collect();
+    assert_eq!(weak.strong_count(), 2);
+    Ok(())
+}
+
+#[test]
+fn test_set_node_data_refused_data_is_dropped_off_the_real_time_thread() -> TestResult {
+    let (mut graph, mut runner, probe, sink) = probe_graph(Some(1.0))?;
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    let refused: Arc<String> = Arc::new(String::from("not f32"));
+    let weak = Arc::downgrade(&refused);
+    graph.set_node_data(probe, refused)?;
+    graph.commit()?;
+    let output = render(&mut runner, None, sink, &[0.0; 2], 2)?;
+    assert_eq!(output, [2.0, 3.0]);
+    graph.set_node_data(probe, Arc::new(0.0_f32))?;
+    graph.commit()?;
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    graph.collect();
+    assert!(weak.upgrade().is_none());
+    Ok(())
+}
+
+#[test]
+fn test_replace_node_keeps_its_data() -> TestResult {
+    let (mut graph, mut runner, probe, sink) = probe_graph(Some(40.0))?;
+    render(&mut runner, None, sink, &[0.0; 2], 2)?;
+    graph.replace_node(probe, Box::new(DataProbe::default()))?;
+    graph.commit()?;
+    let output = render(&mut runner, None, sink, &[0.0; 2], 2)?;
+    assert_eq!(output, [40.0, 41.0]);
+    Ok(())
+}
+
+#[test]
+fn test_set_node_data_survives_a_busy_commit() -> TestResult {
+    let mut config = Config::new(RATE, 128);
+    config.plan_queue = 1;
+    let (mut graph, mut runner) = Graph::new(config)?;
+    let probe = graph.add_node(Box::new(DataProbe::default()));
+    let sink = graph.add_sink(Layout::Mono);
+    graph.connect(probe, 0, sink, 0)?;
+    graph.commit()?;
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    graph.commit()?;
+    graph.set_node_data(probe, Arc::new(10.0_f32))?;
+    assert!(matches!(graph.commit(), Err(signal_graph::Error::Busy)));
+    render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    graph.commit()?;
+    let output = render(&mut runner, None, sink, &[0.0; 1], 1)?;
+    assert_eq!(output, [12.0]);
+    Ok(())
+}
+
+#[test]
+fn test_set_node_data_refuses_a_non_processor() -> TestResult {
+    let (mut graph, _runner, _probe, sink) = probe_graph(None)?;
+    assert!(matches!(
+        graph.set_node_data(sink, Arc::new(0.0_f32)),
+        Err(signal_graph::Error::NotAProcessor(_))
+    ));
     Ok(())
 }

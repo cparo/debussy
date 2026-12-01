@@ -163,22 +163,14 @@ The design follows [ADR-0177](../adrs/0177-the-fm-synthesizer-is-six-sine-operat
 The Subtractive Synth's and FM Synth's envelopes, and the FM Synth's keyboard scaling, are curves
 the user draws, saved on the instrument node; the Sampler keeps its ADSR.
 
-- **Curves.** Anchors with in- and out-handles forming cubic Bézier segments, each a function of
-  x; anchor x strictly increasing, so no coincident anchors and no value steps. Envelope x is
-  seconds from 0; key-curve x is note 0–127. Units: amp dB (−96 to 0), pitch semitones (±48),
-  filter and noise-filter amount (0–1), key level dB (±48), key rate log2 time factor (±3).
-- **Sustain.** At most one sustain anchor per envelope. Without one the envelope is one-shot and
-  ignores key-off; with one, the part up to it plays on gate-on and holds, the rest plays on
-  gate-off.
-- **Glide.** Gate-off before the sustain, and retrigger, start the target part with an additive
-  offset of the current level minus that part's start value, fading linearly to 0 over its first
-  segment.
+- **Curves.** Drawn, sustained, glided and baked as `docs/architecture/modulation.md`
+  "Instrument curves" sets out. Units: amp dB (−96 to 0), pitch semitones (±48), filter and
+  noise-filter amount (0–1), key level dB (±48), key rate log2 time factor (±3).
 - **Key scaling.** Per FM operator, a level curve (dB added to its level) and a rate curve (its
   envelope runs 2^value times as fast), read at note start and every block; fractional notes
   interpolate.
-- **Evaluation.** Curves are baked off the audio thread into piecewise-linear tables (envelopes by
-  bounded-error flattening with a fixed maximum of points; key curves to 128 entries), shared by
-  `Arc` and handed to the running node without a rebuild; the audio thread only interpolates.
+- **Delivery.** A changed curve is baked off the audio thread and handed to the running node as
+  its data (`docs/architecture/signal-graph.md` "Node data"), without a rebuild.
 - **Saving.** Curves are a per-instrument map by name (format 14); a missing curve is its kind's
   default. Envelope shapes and key scaling are not automatable parameters.
 

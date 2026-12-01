@@ -23,12 +23,15 @@
 //!   latency each node reports, and every sink is aligned to the plan's latency. Event
 //!   connections are delayed by shifting their events' frames.
 //! - Parameters are [`Parameter`]s, atomics the UI sets; nodes read them through [`Smoothed`].
+//! - A processor may take whole data ([`NodeData`], [`Graph::set_node_data`]), which rides in
+//!   the next plan and reaches the running node at a block boundary; the data it replaces comes
+//!   back with the old plan to be dropped.
 //!
 //! # Modules
 //!
 //! - `types`: [`NodeId`], [`ConnectionId`], [`Port`], [`PortType`], [`Config`].
 //! - `param`: [`Parameter`], [`ParameterInfo`], [`Scale`], [`Ramp`] and [`Smoothed`].
-//! - `node`: the [`Node`] trait, [`Inputs`] and [`Outputs`].
+//! - `node`: the [`Node`] trait, [`NodeData`], [`Inputs`] and [`Outputs`].
 //! - `graph`: [`Graph`], the editable graph, and [`Connection`].
 //! - `topology`: cycle finding and run order.
 //! - `compile`: graph to plan, with delay compensation.
@@ -56,7 +59,7 @@ pub use delay::{MAX_FEEDBACK_DELAY, MIN_FEEDBACK_DELAY, feedback_delay_frames};
 pub use error::Error;
 pub use graph::{Connection, ControlConnection, Graph};
 pub use midi::{EVENT_CAPACITY, Event, EventBuffer, Message};
-pub use node::{Inputs, Node, Outputs};
+pub use node::{Inputs, Node, NodeData, Outputs};
 pub use param::{
     Parameter, ParameterInfo, RAMP_SECONDS, Ramp, Reading, Scale, Smoothed, check_conditions,
     map_to_parameter,

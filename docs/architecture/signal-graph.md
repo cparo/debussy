@@ -21,6 +21,18 @@ signal type; the other connections are removed. Each new parameter takes the val
 parameter of the same name, clamped to its range, before the node is prepared. The new node starts
 with fresh internal state ([ADR-0041](../adrs/0041-replacing-a-node-keeps-its-id-compatible.md)).
 
+## Node data
+
+A processor may take whole data, such as baked envelope tables: `Graph::set_node_data` stores an
+`Arc<dyn Any + Send + Sync>` against the node and the next committed plan carries it. A node not
+yet running takes it while the plan is compiled; a running one takes it through `Node::set_data`
+when the plan is swapped in, keeping its state, and gives back the data it replaces (or the new
+data, if it refuses it). What it gives back stays in the old plan and is dropped with it by
+`Graph::collect`, never on the real-time thread. Data unchanged since the last plan is not sent
+again; a commit refused as busy sends it with the next. Replacing a node keeps its data and gives
+it to the new node before it runs
+([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)).
+
 ## Feedback loops
 
 A connection that forms a cycle is allowed only if the cycle passes through at least one

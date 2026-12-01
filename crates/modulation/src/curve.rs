@@ -1,12 +1,8 @@
 //! [`Curve`]: an automation curve of cubic Bézier segments that is a function of time
 //! (`docs/architecture/automation.md` "Curves").
 
+use crate::bezier::Cubic;
 use crate::error::CurveError;
-
-/// The number of bisection steps that find a segment's curve parameter for a frame. Fixed, so an
-/// evaluation always costs the same and gives the same answer; 52 steps narrow the parameter to
-/// within 2⁻⁵², the precision of an `f64` near 1.
-const BISECTION_STEPS: u32 = 52;
 
 /// The value of a curve with no points.
 pub const EMPTY_VALUE: f32 = 0.5;
@@ -102,7 +98,7 @@ impl Curve {
             if end.frame <= start.frame {
                 return Err(CurveError::NotIncreasing { point: segment + 1 });
             }
-            if !is_function_of_time(&Segment::new(start, end)) {
+            if !Segment::new(start, end).cubic.is_function_of_x() {
                 return Err(CurveError::NotFunctionOfTime { segment });
             }
         }
@@ -167,10 +163,7 @@ impl Cursor {
 
 /// One segment's control values, with x measured from its start frame.
 struct Segment {
-    /// The x control values `x1`, `x2` and `x3`, relative to `x0`, which is 0.
-    x: [f64; 3],
-    /// The y control values `y0` to `y3`.
-    y: [f64; 4],
+    cubic: Cubic,
     /// The start frame.
     start: i64,
 }
@@ -180,48 +173,24 @@ impl Segment {
         // A frame difference within ±2⁵³ is exact in `f64`.
         let span = (end.frame - start.frame) as f64;
         Segment {
-            x: [start.out_handle.d_frame, span + end.in_handle.d_frame, span],
-            y: [
-                f64::from(start.value),
-                f64::from(start.value) + f64::from(start.out_handle.d_value),
-                f64::from(end.value) + f64::from(end.in_handle.d_value),
-                f64::from(end.value),
-            ],
+            cubic: Cubic {
+                x: [start.out_handle.d_frame, span + end.in_handle.d_frame, span],
+                y: [
+                    f64::from(start.value),
+                    f64::from(start.value) + f64::from(start.out_handle.d_value),
+                    f64::from(end.value) + f64::from(end.in_handle.d_value),
+                    f64::from(end.value),
+                ],
+            },
             start: start.frame,
         }
     }
 
-    /// The value at `frame`, which is inside the segment: the curve parameter `t` with
-    /// `x(t) = frame` found by bisection, then `y(t)`, clamped to 0 to 1.
+    /// The value at `frame`, which is inside the segment, clamped to 0 to 1.
     fn value_at(&self, frame: i64) -> f32 {
-        let target = (frame - self.start) as f64;
-        let [x1, x2, x3] = self.x;
-        let (mut low, mut high) = (0.0_f64, 1.0_f64);
-        for _ in 0..BISECTION_STEPS {
-            let mid = 0.5 * (low + high);
-            if bezier(0.0, x1, x2, x3, mid) < target {
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        let [y0, y1, y2, y3] = self.y;
-        let value = bezier(y0, y1, y2, y3, 0.5 * (low + high));
+        let value = self.cubic.y_at((frame - self.start) as f64);
         value.clamp(0.0, 1.0) as f32
     }
-}
-
-/// Whether the segment's x never decreases (see [`Curve::validate`]).
-fn is_function_of_time(segment: &Segment) -> bool {
-    let [x1, x2, x3] = segment.x;
-    let (a, b, c) = (x1, x2 - x1, x3 - x2);
-    a >= 0.0 && c >= 0.0 && (b >= 0.0 || b * b <= a * c)
-}
-
-/// The cubic Bézier with control values `p0` to `p3` at parameter `t`, in Bernstein form.
-fn bezier(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
-    let s = 1.0 - t;
-    s * s * s * p0 + 3.0 * s * s * t * p1 + 3.0 * s * t * t * p2 + t * t * t * p3
 }
 
 #[cfg(test)]

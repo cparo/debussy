@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use audio_buffers::Layout;
 use realtime_guard::assert_realtime;
 use signal_graph::{
-    Inputs, Node, NodeId, Outputs, Parameter, ParameterInfo, Port, Runner, Smoothed,
+    Inputs, Node, NodeData, NodeId, Outputs, Parameter, ParameterInfo, Port, Runner, Smoothed,
 };
 
 /// A mono gain with one smoothed parameter.
@@ -128,6 +128,39 @@ impl Node for Counter {
         if let Some(output) = outputs.channel_mut(0, 0) {
             for out in output {
                 *out = self.count;
+                self.count += 1.0;
+            }
+        }
+    }
+}
+
+/// A mono source that outputs its count of samples, 0, 1, 2…, plus the `f32` data it was last
+/// given (0 before any), so a test sees both that the data arrived and that the node kept its
+/// state. It takes only `f32` data and gives back anything else.
+#[derive(Default)]
+pub struct DataProbe {
+    count: f32,
+    data: Option<Arc<f32>>,
+}
+
+impl Node for DataProbe {
+    fn inputs(&self) -> Vec<Port> {
+        Vec::new()
+    }
+    fn outputs(&self) -> Vec<Port> {
+        vec![Port::audio("out", Layout::Mono)]
+    }
+    fn set_data(&mut self, data: NodeData) -> Option<NodeData> {
+        match data.downcast::<f32>() {
+            Ok(value) => self.data.replace(value).map(|old| old as NodeData),
+            Err(other) => Some(other),
+        }
+    }
+    fn process(&mut self, _inputs: &Inputs<'_>, outputs: &mut Outputs<'_>) {
+        let offset = self.data.as_deref().copied().unwrap_or(0.0);
+        if let Some(output) = outputs.channel_mut(0, 0) {
+            for out in output {
+                *out = self.count + offset;
                 self.count += 1.0;
             }
         }

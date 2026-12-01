@@ -11,7 +11,7 @@ use modulation::Curve;
 use crate::compile;
 use crate::delay::MAX_FEEDBACK_DELAY;
 use crate::error::Error;
-use crate::node::Node;
+use crate::node::{Node, NodeData};
 use crate::param::Parameter;
 use crate::plan::{Kind, Plan};
 use crate::runner::Runner;
@@ -47,6 +47,10 @@ pub(crate) struct Entry {
     pub(crate) parameters: Vec<Parameter>,
     /// Whether the node reads the project tempo.
     pub(crate) uses_tempo: bool,
+    /// A processor's data, set with [`Graph::set_node_data`].
+    pub(crate) data: Option<NodeData>,
+    /// Whether `data` has yet to reach the node: it goes with the next plan.
+    pub(crate) data_pending: bool,
 }
 
 /// A connection from a node's output to another node's input.
@@ -178,7 +182,8 @@ impl Graph {
     }
 
     /// Replaces processor `id` with `node`, for when its ports, latency or parameters change.
-    /// The id stays. Each connection whose port still exists with the same signal type is kept;
+    /// The id stays, and so does its data ([`Graph::set_node_data`]), which the new node is
+    /// given before it runs. Each connection whose port still exists with the same signal type is kept;
     /// the others are removed and returned. Each parameter takes the value of the old parameter
     /// of the same name, clamped to its range; the rest keep their defaults. The new node starts
     /// with its own state, and the old one is dropped when its plan comes back from the real-time
@@ -195,7 +200,9 @@ impl Graph {
         if !matches!(self.entry(id)?.kind, EntryKind::Processor(_)) {
             return Err(Error::NotAProcessor(id));
         }
-        let entry = self.declare(node, &self.entry(id)?.parameters);
+        let mut entry = self.declare(node, &self.entry(id)?.parameters);
+        entry.data = self.entry(id)?.data.clone();
+        entry.data_pending = entry.data.is_some();
         let old = self.nodes.insert(id, entry).ok_or(Error::UnknownNode(id))?;
         let new = &self.nodes[&id];
         let fits = |ports: &[Port], old_ports: &[Port], index: usize| {
@@ -244,12 +251,33 @@ impl Graph {
         node.prepare(self.config.sample_rate, self.config.max_frames);
         Entry {
             uses_tempo: node.uses_tempo(),
+            data: None,
+            data_pending: false,
             inputs: node.inputs(),
             outputs: node.outputs(),
             latency: node.latency(),
             parameters,
             kind: EntryKind::Processor(Some(node)),
         }
+    }
+
+    /// Gives processor `id` new data, which reaches it at the start of the first block run by
+    /// the next committed plan, without replacing the node: it keeps its state and keeps running
+    /// (`docs/architecture/signal-graph.md` "Node data"). The data it replaces comes back with
+    /// the old plan and is dropped by [`Graph::collect`]; data set again before a commit replaces
+    /// the data not yet sent.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownNode`] or [`Error::NotAProcessor`].
+    pub fn set_node_data(&mut self, id: NodeId, data: NodeData) -> Result<(), Error> {
+        let entry = self.entry_mut(id)?;
+        if !matches!(entry.kind, EntryKind::Processor(_)) {
+            return Err(Error::NotAProcessor(id));
+        }
+        entry.data = Some(data);
+        entry.data_pending = true;
+        Ok(())
     }
 
     /// Adds a feedback delay of `seconds` with one input and one output of `layout`. A delay
@@ -267,6 +295,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         }))
     }
 
@@ -296,6 +326,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         })
     }
 
@@ -309,6 +341,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         })
     }
 
@@ -322,6 +356,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         })
     }
 
@@ -351,6 +387,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         })
     }
 
@@ -364,6 +402,8 @@ impl Graph {
             latency: 0,
             parameters: Vec::new(),
             uses_tempo: false,
+            data: None,
+            data_pending: false,
         })
     }
 
@@ -621,11 +661,17 @@ impl Graph {
         self.overflows.load(Ordering::Relaxed)
     }
 
-    /// Takes back the nodes of a plan that was never sent.
+    /// Takes back the nodes of a plan that was never sent, and marks the data it carried as not
+    /// yet sent.
     fn restore(&mut self, plan: Plan) {
         for slot in plan.slots {
-            if let (Kind::Node(Some(node)), Some(entry)) = (slot.kind, self.nodes.get_mut(&slot.id))
-            {
+            let Some(entry) = self.nodes.get_mut(&slot.id) else {
+                continue;
+            };
+            if slot.data.is_some() {
+                entry.data_pending = true;
+            }
+            if let Kind::Node(Some(node)) = slot.kind {
                 entry.kind = EntryKind::Processor(Some(node));
             }
         }

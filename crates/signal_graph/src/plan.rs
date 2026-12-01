@@ -24,7 +24,7 @@ use modulation::{Cursor, Curve};
 
 use crate::buffers::{EventDelay, PortBuffer};
 use crate::delay::DelayLine;
-use crate::node::{Inputs, Node, Outputs};
+use crate::node::{Inputs, Node, NodeData, Outputs};
 use crate::param::{Parameter, map_to_parameter};
 use crate::types::NodeId;
 
@@ -113,6 +113,11 @@ pub(crate) struct Slot {
     pub(crate) feeds: Vec<Feed>,
     /// The slot in the previous plan whose node or delay state this one takes over.
     pub(crate) carry_from: Option<usize>,
+    /// New data for the node carried over, handed to it when this plan is swapped in.
+    pub(crate) data: Option<NodeData>,
+    /// Data the node gave back when it left this plan for the next, dropped with this plan off
+    /// the real-time thread.
+    pub(crate) returned: Option<NodeData>,
 }
 
 /// One step of the run order.
@@ -179,8 +184,9 @@ impl Plan {
     }
 
     /// Takes over the nodes and feedback-delay state of `previous`, the plan this one replaces,
-    /// and releases the parameters `previous` drove that this plan does not. Moves only;
-    /// allocation-free.
+    /// hands each carried node the new data this plan holds for it, keeping what the node gives
+    /// back in `previous` to be dropped with it, and releases the parameters `previous` drove
+    /// that this plan does not. Moves only; allocation-free.
     pub(crate) fn carry_over(&mut self, previous: &mut Plan) {
         for old in &previous.bindings {
             if !self
@@ -201,7 +207,12 @@ impl Plan {
                 continue;
             }
             match (&mut slot.kind, &mut old.kind) {
-                (Kind::Node(new), Kind::Node(old)) if new.is_none() => std::mem::swap(new, old),
+                (Kind::Node(new), Kind::Node(previous)) if new.is_none() => {
+                    std::mem::swap(new, previous);
+                    if let (Some(node), Some(data)) = (new.as_mut(), slot.data.take()) {
+                        old.returned = node.set_data(data);
+                    }
+                }
                 (Kind::Delay(new), Kind::Delay(old)) => new.take_state(old),
                 _ => {}
             }
