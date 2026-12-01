@@ -246,7 +246,9 @@ fn preset_picker<'a>(parameters: &NodeParameters<'_>, kind: &str) -> Option<Elem
     })
     .placeholder("Custom")
     .text_size(12)
-    .width(Length::Fill);
+    .width(Length::Fill)
+    .style(theme::control_pick_list)
+    .menu_style(theme::control_menu);
     Some(
         column![text("Preset").size(12), picker]
             .spacing(4)
@@ -319,7 +321,7 @@ fn input<'a>(parameters: &NodeParameters<'a>, info: &'a ParameterInfo) -> Elemen
         if driven || disabled {
             s.style(theme::slider_driven).into()
         } else {
-            s.into()
+            s.style(theme::control_slider).into()
         }
     };
     // `iced`'s pick lists and buttons have no disabled state: a disabled one is shown as its
@@ -372,6 +374,8 @@ fn input<'a>(parameters: &NodeParameters<'a>, info: &'a ParameterInfo) -> Elemen
             })
             .text_size(PICK_LIST_TEXT)
             .width(Length::Fill)
+            .style(theme::control_pick_list)
+            .menu_style(theme::control_menu)
             .into()
         }
         // A toggle is a button, returned above.

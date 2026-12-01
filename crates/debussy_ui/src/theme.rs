@@ -2,7 +2,7 @@
 //! [`Theme`] for each, and the widget styles built from them (`docs/architecture/
 //! user-interface.md` "Layout").
 
-use iced::widget::{button, container, rule, slider, svg};
+use iced::widget::{button, container, overlay::menu, pick_list, rule, slider, svg};
 use iced::{Background, Border, Color, Theme, border};
 
 /// The playhead: the lane cursor and the position bar.
@@ -31,8 +31,9 @@ pub const LABEL: Color = Color::from_rgb8(0x9C, 0x9C, 0x9C);
 /// Full scale (0 dBFS) on a display's axes, the same in both tones: a thin red line.
 pub const FULL_SCALE: Color = Color::from_rgb8(0xD0, 0x30, 0x30);
 
-/// Control signals, the same in both tones: automation curve lanes, curve pins, ports and
-/// wires, and a lit curve port button (`docs/architecture/user-interface.md` "Layout").
+/// Control signals and the controls that set parameters, the same in both tones: automation
+/// curve lanes, curve pins, ports and wires, a lit curve port button, and a node dialog's
+/// sliders, toggles and pick lists (`docs/architecture/user-interface.md` "Layout").
 pub const CONTROL: Color = Color::from_rgb8(0xB3, 0xA6, 0xE8);
 
 /// Light or dark chrome.
@@ -286,7 +287,8 @@ pub enum Accent {
     Audio,
     /// [`RECORD`] red with black ink: the record button and the arm toggle.
     Record,
-    /// [`CONTROL`] lavender with black ink: a curve port button with a port assigned.
+    /// [`CONTROL`] lavender with black ink: a curve port button with a port assigned, and a
+    /// parameter's toggle that is on.
     Control,
 }
 
@@ -322,11 +324,44 @@ pub fn control_button(lit: bool) -> impl Fn(&Theme, button::Status) -> button::S
     move |theme, status| styled(theme, status, lit, Place::Alone, true, Accent::Control)
 }
 
+/// A parameter's slider: `iced`'s, its filled rail and handle in [`CONTROL`] lavender, lighter
+/// while hovered and darker while dragged.
+pub fn control_slider(theme: &Theme, status: slider::Status) -> slider::Style {
+    let mut style = slider::default(theme, status);
+    let color = match status {
+        slider::Status::Active => CONTROL,
+        slider::Status::Hovered => mix(CONTROL, Color::WHITE, 0.2),
+        slider::Status::Dragged => mix(CONTROL, Color::BLACK, 0.15),
+    };
+    style.rail.backgrounds.0 = Background::Color(color);
+    style.handle.background = Background::Color(color);
+    style
+}
+
+/// A parameter's pick list: `iced`'s, outlined in [`CONTROL`] lavender while hovered or open.
+pub fn control_pick_list(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let mut style = pick_list::default(theme, status);
+    if !matches!(status, pick_list::Status::Active) {
+        style.border.color = CONTROL;
+    }
+    style
+}
+
+/// A parameter's pick list menu: `iced`'s, its highlighted option black on [`CONTROL`]
+/// lavender.
+pub fn control_menu(theme: &Theme) -> menu::Style {
+    menu::Style {
+        selected_background: Background::Color(CONTROL),
+        selected_text_color: Color::BLACK,
+        ..menu::default(theme)
+    }
+}
+
 /// A slider following its curve: `iced`'s sliders have no disabled state, so a driven one is
 /// drawn greyed out instead, its rail and handle faded towards the chrome.
 pub fn slider_driven(theme: &Theme, _status: slider::Status) -> slider::Style {
     let t = tokens(tone_of(theme));
-    let mut style = slider::default(theme, slider::Status::Active);
+    let mut style = control_slider(theme, slider::Status::Active);
     let grey = |c: Color| mix(c, t.chrome, 0.6);
     let fade = |b: Background| match b {
         Background::Color(c) => Background::Color(grey(c)),
@@ -368,14 +403,14 @@ pub fn pick_list_background(theme: &Theme) -> Color {
     theme.extended_palette().background.weak.color
 }
 
-/// A toggle in a parameter group's strip: as [`accent_style`] for a lone label button, but
-/// unlit on the pick lists' background ([`pick_list_background`]), so it reads as a button on
-/// the strip while off.
+/// A toggle in a parameter group's strip: as [`accent_style`] lit with [`Accent::Control`] for
+/// a lone label button, but unlit on the pick lists' background ([`pick_list_background`]), so
+/// it reads as a button on the strip while off.
 pub fn group_toggle(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
-        let mut style = styled(theme, status, selected, Place::Alone, true, Accent::Audio);
+        let mut style = styled(theme, status, selected, Place::Alone, true, Accent::Control);
         if !selected {
-            let (_, ink) = tool_colours(tokens(tone_of(theme)), false, Accent::Audio);
+            let (_, ink) = tool_colours(tokens(tone_of(theme)), false, Accent::Control);
             let face = pick_list_background(theme);
             let background = match status {
                 button::Status::Hovered => mix(face, ink, 0.08),
@@ -602,6 +637,28 @@ mod tests {
     }
 
     #[test]
+    fn test_parameter_controls_take_the_control_colour_in_both_tones() {
+        for tone in [Tone::Light, Tone::Dark] {
+            let t = theme(tone);
+            let slider = control_slider(&t, slider::Status::Active);
+            assert_eq!(slider.handle.background, Background::Color(CONTROL));
+            assert_eq!(slider.rail.backgrounds.0, Background::Color(CONTROL));
+            let lit = group_toggle(true)(&t, button::Status::Active);
+            assert_eq!(lit.background, Some(Background::Color(CONTROL)));
+            let open = control_pick_list(&t, pick_list::Status::Hovered);
+            assert_eq!(open.border.color, CONTROL);
+            assert_eq!(
+                control_menu(&t).selected_background,
+                Background::Color(CONTROL)
+            );
+            // A driven slider is greyed from lavender, not from the audio colour.
+            let driven = slider_driven(&t, slider::Status::Active);
+            let grey = mix(CONTROL, tokens(tone).chrome, 0.6);
+            assert_eq!(driven.handle.background, Background::Color(grey));
+        }
+    }
+
+    #[test]
     fn test_logo_is_sage_in_light_and_accent_in_dark() {
         let light = logo(&theme(Tone::Light), svg::Status::Idle).color;
         assert_eq!(light, Some(SAGE));
@@ -709,7 +766,7 @@ mod tests {
             assert_eq!(off, Some(default.background));
             let on = group_toggle(true)(&t, button::Status::Active).background;
             let lit =
-                accent_style(true, Place::Alone, true, Accent::Audio)(&t, button::Status::Active);
+                accent_style(true, Place::Alone, true, Accent::Control)(&t, button::Status::Active);
             assert_eq!(on, lit.background);
         }
     }

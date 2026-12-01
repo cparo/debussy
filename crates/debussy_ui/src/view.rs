@@ -130,7 +130,7 @@ pub(crate) fn toggle_button<'a>(
             selected,
             Place::Alone,
             true,
-            Accent::Audio,
+            Accent::Control,
         ))
         .into()
     }

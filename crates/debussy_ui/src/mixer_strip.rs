@@ -230,9 +230,11 @@ fn fader<'a>(
     .on_release(Message::Dialog(DialogMessage::Release))
     .width(SLIDER_WIDTH)
     .height(Length::Fixed(height));
-    if parameters.is_driven(&info.name) {
-        slider = slider.style(theme::slider_driven);
-    }
+    slider = if parameters.is_driven(&info.name) {
+        slider.style(theme::slider_driven)
+    } else {
+        slider.style(theme::control_slider)
+    };
     stack![
         canvas(Tic { at })
             .width(Length::Fixed(SLIDER_WIDTH))
@@ -257,7 +259,7 @@ fn mode_button<'a>(name: &'static str, message: Message, selected: bool) -> Elem
             selected,
             Place::Alone,
             true,
-            Accent::Audio,
+            Accent::Control,
         ))
         .into()
 }
