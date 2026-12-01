@@ -4,7 +4,7 @@
 //! "Node dialogs").
 
 use iced::widget::{
-    Space, Text, button, column, container, pick_list, row, scrollable, slider, svg, text, tooltip,
+    Space, Text, button, column, container, pick_list, row, slider, svg, text, tooltip,
 };
 use iced::{Alignment, Element, Fill, Length, Pixels};
 use project_model::NodeKind;
@@ -19,10 +19,6 @@ use crate::node_parameters::NodeParameters;
 use crate::strip_grid::strip_grid;
 use crate::theme;
 use crate::view::{TOGGLE_PADDING, TOOL_TEXT, toggle_button};
-
-/// The gap between a dialog's strips (an effect's groups, a mixer's channels) and their
-/// horizontal scrollbar, in logical pixels.
-pub(crate) const STRIP_SCROLLBAR_GAP: f32 = 4.0;
 
 /// The width of one control, and of a strip of them.
 const CONTROL_WIDTH: f32 = 104.0;
@@ -101,8 +97,7 @@ pub(crate) fn moved<T: Copy + PartialEq>(from: Option<T>, order: &[T], forward: 
 /// The controls of the effect or instrument of kind `node` whose parameters are `parameters`,
 /// with the control or port button at `focus` ringed; empty for a mixer or any other node with
 /// no display. The preset picker, if the kind has presets, and the ungrouped parameters come
-/// first, in a row; then one strip per group, in rows aligned in columns, scrolling horizontally
-/// together. A row whose first group's first parameter has a
+/// first, in a row; then one strip per group, in rows aligned in columns. A row whose first group's first parameter has a
 /// [row caption](signal_graph::ParameterInfo::row_caption) starts with a strip showing it. The
 /// node's display is not part of the panel: the dialog pins it above (`view::node_dialog`).
 pub(crate) fn effect_panel<'a>(
@@ -147,17 +142,7 @@ pub(crate) fn effect_panel<'a>(
             row.push(strip);
         }
     }
-    let strips = strip_grid(rows, 8.0);
-    column![
-        ungrouped,
-        // Embedded, so the scrollbar takes its own row below the strips instead of covering
-        // their lowest controls.
-        scrollable(strips).direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::default().spacing(STRIP_SCROLLBAR_GAP),
-        )),
-    ]
-    .spacing(10)
-    .into()
+    column![ungrouped, strip_grid(rows, 8.0)].spacing(10).into()
 }
 
 /// A strip that only shows `caption`, at the start of a row of strips; it takes no focus.

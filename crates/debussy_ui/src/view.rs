@@ -52,8 +52,8 @@ static LOGO: LazyLock<svg::Handle> = LazyLock::new(|| {
 });
 /// The padding inside a node's dialog.
 const DIALOG_PADDING: f32 = 12.0;
-/// The space kept clear at the right of a node dialog's body for its vertical scrollbar: the
-/// scrollbar's default width and a gap.
+/// The space kept clear at the right and bottom of a node dialog's body for its vertical and
+/// horizontal scrollbars: the scrollbar's default width and a gap.
 const BODY_SCROLLBAR_ROOM: f32 = 14.0;
 /// The id of the track or curve name being edited, to focus it.
 pub(crate) const RENAME_INPUT: &str = "rename-track";
@@ -828,10 +828,15 @@ impl App {
             NodeKind::Bus(_) => Space::new().into(),
             NodeKind::MidiOut { port, name } => self.midi_out_panel(id, port, name),
         };
-        // Room on the right for the body's scrollbar, which floats over its content, so it never
-        // covers the rightmost controls.
+        // The body scrolls both ways in a window filling the rest of the dialog, its scrollbars,
+        // when needed, along the window's right and bottom edges. It is at least as wide as the
+        // window, so rows that fill their width (a sampler's zones) span it; room on its right
+        // and bottom for the scrollbars, which float over it, keeps them off the last controls.
+        let window = size.width - 2.0 * DIALOG_PADDING - BODY_SCROLLBAR_ROOM;
+        let body = column![body, Space::new().width(Length::Fixed(window.max(0.0)))];
         let body = container(body).padding(Padding {
             right: BODY_SCROLLBAR_ROOM,
+            bottom: BODY_SCROLLBAR_ROOM,
             ..Padding::ZERO
         });
         // An effect's or instrument's display stays fixed at the full dialog width, above a
@@ -842,7 +847,13 @@ impl App {
                 .map(|(kind, parameters)| {
                     display_area(kind, &parameters.values(), self.display_settings())
                 });
-        let body = scrollable(body).height(Fill);
+        let body = scrollable(body)
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::default(),
+                horizontal: scrollable::Scrollbar::default(),
+            })
+            .width(Fill)
+            .height(Fill);
         let content = match display {
             Some(display) => column![
                 header,

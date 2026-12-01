@@ -9,15 +9,16 @@ A dialog has no Delete button; Delete or Backspace on the patch board deletes th
 ([ADR-0178](../adrs/0178-delete-or-backspace-deletes-a-selected-node-node.md)). An effect's or instrument's dialog has its
 [display](effect-displays.md#effect-displays) fixed under the header at the dialog's full inner
 width, then a 1-pixel black horizontal line, then the scrolling body (a sampler's zones, then the
-controls); any other dialog has the header, then the scrolling body
+controls); any other dialog has the header, then the scrolling body. The body is a window
+filling the rest of the dialog that scrolls both ways, its scrollbars, when needed, down its right
+edge and along its bottom; its content is at least the window's width and keeps room on its right
+and bottom for them
 ([ADR-0179](../adrs/0179-a-node-dialog-s-display-stays-fixed-above-its.md)). An effect's controls are drawn from its parameters'
 metadata (`docs/architecture/signal-graph.md` "Effect nodes"): ungrouped parameters in a row,
 after a "Preset" pick list if the kind has presets (`docs/architecture/effects.md`
-"Effect presets"), then one strip per group in a horizontal scroll whose scrollbar has its own row below the
-strips. The strips are laid out in rows, by the `row` of each group's first parameter (0 at the
+"Effect presets"), then one strip per group. The strips are laid out in rows, by the `row` of each group's first parameter (0 at the
 top), and aligned in columns: column *k* is as wide as the widest *k*-th strip of any row, and
-each row as tall as its tallest strip, every strip filling its cell with its content at the top.
-All rows scroll together. A row whose first group's first parameter has a `row_caption` starts
+each row as tall as its tallest strip, every strip filling its cell with its content at the top. A row whose first group's first parameter has a `row_caption` starts
 with a strip showing only that text, which takes no focus. Drawn order and Tab order are the
 ungrouped parameters, then the groups row by row, within a row in the order they first appear
 ([ADR-0175](../adrs/0175-a-node-s-group-strips-are-laid-out-in-rows-aligned.md)). A linear parameter is a slider, a logarithmic one a slider over its logarithm, an
@@ -69,7 +70,7 @@ curve, and drags and arrow keys leave it unchanged
 
 **Mixer dialogs** have a "Channels" field with up and down buttons, clamped on commit from one
 past the highest connected input (at least 1) to 128 and applied as one step, above narrow
-strips in a horizontal scroll whose scrollbar has its own row below the strips. A strip shows,
+strips. A strip shows,
 8 pixels apart: its channel number; Mute above Solo; a vertical gain slider between +12dB and -96dB labels, in whole-dB steps; and a vertical
 pan slider between L (top) and R (bottom) labels. Each slider has a tic mark under its handle at
 0 dB or centre, and shows its value only as a hover tip. Soloing a channel unsolos the mixer's
@@ -86,8 +87,8 @@ end labels and value text from their parameters' metadata, and arrow presses ste
 parameter with a declared step; gain declares 1 dB and pan 0.01
 ([ADR-0110](../adrs/0110-a-parameter-may-declare-its-step-the-mixer-strip.md)).
 In any node dialog, Tab or Shift-Tab scrolls the newly focused control into view, by the
-least that shows it whole with a 12-pixel margin; the body keeps room on its right for its
-vertical scrollbar, which never covers a control ([ADR-0109](../adrs/0109-moving-a-node-dialog-s-focus-with-tab-scrolls-the.md)).
+least that shows it whole with a 12-pixel margin; its scrollbars never cover a control
+([ADR-0109](../adrs/0109-moving-a-node-dialog-s-focus-with-tab-scrolls-the.md)).
 
 ## Sampler zones
 
