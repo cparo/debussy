@@ -207,4 +207,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0181](0181-a-node-s-title-on-the-patch-board-puts-each-word.md) | A node's title on the patch board puts each word on its own line | Accepted | [Patch Board](../architecture/patch-board.md#patch-board) |
 | [ADR-0182](0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md) | Synth envelopes and FM key scaling are drawn Bézier curves with one sustain anchor, baked off the audio thread | Accepted | [Curve envelopes](../architecture/instruments.md#curve-envelopes) |
 | [ADR-0183](0183-an-instrument-s-curves-are-edited-from-tiles-in.md) | An instrument's curves are edited from tiles in its group strips in a large editor that replaces the dialog's controls | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
+| [ADR-0184](0184-a-node-dialog-s-parameter-controls-are-drawn-in.md) | A node dialog's parameter controls are drawn in the control colour | Accepted | [Layout](../architecture/user-interface.md#layout) |
 

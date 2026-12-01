@@ -82,8 +82,11 @@ The window is a top bar, a track pane beside a right pane, and a bottom bar.
 - **Colours:** audio signals (and a selected button's face, and the logo) are orange in the dark
   tone and blue in the light tone
   ([ADR-0071](../adrs/0071-the-audio-colour-is-orange-on-dark-chrome-and-blue.md)); control
-  signals (curve lanes, curve pins, curve ports and their wires, and a lit curve port button) are
-  lavender (`#B3A6E8`) in both. The logo is the exception: sage green (`#84A07C`) in the light
+  signals (curve lanes, curve pins, curve ports and their wires, and a lit curve port button) and
+  the controls that set parameters in mixer, effect and instrument dialogs (a slider's rail and
+  handle, a lit toggle or mute or solo button, a pick list's hover outline and highlighted
+  option) are lavender (`#B3A6E8`) in both
+  ([ADR-0184](../adrs/0184-a-node-dialog-s-parameter-controls-are-drawn-in.md)). The logo is the exception: sage green (`#84A07C`) in the light
   tone. The interface opens in the dark tone whatever the system's appearance, and does not
   follow it; the toggle is not saved
   ([ADR-0090](../adrs/0090-the-interface-opens-in-the-dark-tone-and-the-light.md)).
