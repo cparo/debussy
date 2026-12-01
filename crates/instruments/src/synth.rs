@@ -105,7 +105,7 @@ const DESTINATIONS: [(&str, Destination); 3] = [
 ];
 
 /// The index a choice parameter value names, from 0 to `len − 1`.
-fn choice(value: f32, len: usize) -> usize {
+pub(crate) fn choice(value: f32, len: usize) -> usize {
     // Rounded, non-negative and small; `as` saturates and NaN becomes 0.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let index = value.round().max(0.0) as usize;
@@ -113,7 +113,7 @@ fn choice(value: f32, len: usize) -> usize {
 }
 
 /// The names of a list of choices.
-fn names<T>(choices: &[(&str, T)]) -> Vec<String> {
+pub(crate) fn names<T>(choices: &[(&str, T)]) -> Vec<String> {
     choices.iter().map(|(name, _)| (*name).to_owned()).collect()
 }
 

@@ -28,6 +28,8 @@ const LATEST_GATE_OFF: f32 = 0.75;
 pub(crate) enum Source {
     /// The synthesizer.
     Synth,
+    /// The FM synthesizer.
+    Fm,
 }
 
 /// How long a note's envelopes take, in seconds.
@@ -117,6 +119,12 @@ impl NoteCurve {
         let frames = |seconds: f32| (f64::from(seconds) * rate).round().max(0.0) as usize;
         let samples = match self.source {
             Source::Synth => crate::synth::render_note(
+                &self.values,
+                self.sample_rate,
+                frames(self.timing.gate_off),
+                frames(self.timing.span).max(1),
+            ),
+            Source::Fm => crate::fm::render_note(
                 &self.values,
                 self.sample_rate,
                 frames(self.timing.gate_off),
