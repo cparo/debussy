@@ -200,16 +200,13 @@ enough to show the envelopes and the release, and redraw as you change a control
   | **Envelope amount** | ±5 oct | 2 oct | How far the filter envelope moves the cutoff when a note starts. |
   | **Velocity amount** | 0 – 4 oct | 0 oct | How much brighter harder playing is. |
 
-- **Filter envelope** and **Amp envelope** — the first moves the cutoff, the second shapes each
-  note's loudness. Labels start **Filter** or **Amp**:
-
-  | Control | Range | Default (filter; amp) | What it does |
-  |---|---|---|---|
-  | **Attack** | 0.001 – 10 s | 0.005 s; 0.005 s | The rise when a note starts. |
-  | **Decay** | 0.001 – 10 s | 0.3 s; 0.2 s | The fall to the sustain level. |
-  | **Sustain** | 0 – 1 | 0.3; 0.8 | The level while the key is held. |
-  | **Release** | 0.001 – 10 s | 0.3 s; 0.25 s | The fade after the key is let go. |
-  | **Amp velocity** | 0 – 1 | 0.7 (amp only) | How much louder harder playing is. |
+- **Filter envelope** and **Amp envelope** — drawn curves (see
+  [Drawing envelopes and key scaling](curves.md)). The filter envelope moves the cutoff, from 0
+  to 1 of **Envelope amount**; by default it rises over 5 ms, falls to 0.3 over 0.3 s, holds
+  while the key is down, and falls to 0 over 0.3 s once you let go. The amp envelope shapes each
+  note's loudness, from −96 dB (silent) to 0 dB; by default it rises over 5 ms, falls to −2 dB
+  over 0.2 s, holds, and fades out over 0.25 s. **Amp velocity**, 0 – 1 (default 0.7), sets how
+  much louder harder playing is.
 
 - **LFO** — wobbles the sound.
 
@@ -241,8 +238,8 @@ scroll together, and Tab runs along the top row, then the bottom.
   | **Q** | 0.5 – 12 | 1 | How narrow: higher picks out a pitch from the noise. |
   | **Envelope amount** | ±5 oct | 0 oct | How far the noise filter envelope moves the centre. |
 
-- **Noise filter envelope** and **Noise amp envelope** — the same controls as the filter and amp
-  envelopes, with the same defaults, labelled **Noise filter** or **Noise amp**. The noise amp
+- **Noise filter envelope** and **Noise amp envelope** — drawn curves like the filter and amp
+  envelopes, with the same defaults. The noise amp
   envelope shapes the noise's loudness on its own, so it can fade before the tone does or ring on
   after it; **Noise amp velocity**, 0 – 1 (default 0.7), sets how much louder harder playing
   makes the noise.

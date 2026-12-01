@@ -99,6 +99,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Instrument curves](modulation.md#instrument-curves)
 - [Dialogs](node-dialogs.md)
   - [Node dialogs](node-dialogs.md#node-dialogs)
+  - [Curve editor](node-dialogs.md#curve-editor)
   - [Mixer dialogs](node-dialogs.md#mixer-dialogs)
   - [Sampler zones](node-dialogs.md#sampler-zones)
 - [Patch Board](patch-board.md)

@@ -138,13 +138,13 @@ pub(crate) fn curve_specs() -> Vec<CurveSpec> {
             InstrumentCurve::lines(&points, Some(3)),
         ));
     }
-    for (name, range) in [
-        ("key level", (KEY_LEVEL, "dB")),
-        ("key rate", (KEY_RATE, "oct")),
+    for (name, label, range) in [
+        ("key level", "Level", (KEY_LEVEL, "dB")),
+        ("key rate", "Rate", (KEY_RATE, "oct")),
     ] {
         for n in 1..=OPERATORS {
             specs.push(CurveSpec::key(
-                format!("op {n} {name}"),
+                (format!("op {n} {name}"), label),
                 format!("operator {n} key scaling"),
                 row(n),
                 range,

@@ -15,7 +15,7 @@ the **+** menu and wire the MIDI track's output to its input. Wire its output to
 outputs. The sustain pedal holds notes, and the pitch-bend wheel bends them.
 
 Click it on the patch board to open its controls. The top row holds the controls for the whole
-sound: **Algorithm**, **Pitch envelope** and **LFO**. Below them, one row per operator holds that
+sound: **Algorithm**, **LFO** and **Pitch envelope**. Below them, one row per operator holds that
 operator's controls, its envelope and its key scaling. The columns line up, so you can compare the
 six operators at a glance. If the controls do not fit, scroll them; the picture above them stays
 in place.
@@ -53,13 +53,8 @@ tone.
 ### Pitch envelope
 
 Bends the pitch of every operator in **ratio** mode over the note, for a pitch drop on a drum or
-a swoop into a brass note. It runs like an operator's envelope (see
-[Envelope](#envelope)), with levels in semitones.
-
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| **Time 1** – **Time 4** | 1 ms – 40 s | 10 ms, then 100 ms each | How long each stage takes. |
-| **Level 1** – **Level 4** | ±48 st | 0 st | The pitch each stage reaches. |
+a swoop into a brass note. It is a curve you draw, from −48 to +48 semitones (see
+[Drawing envelopes and key scaling](curves.md)); by default it stays at 0.
 
 ### LFO
 
@@ -108,31 +103,23 @@ The starting sound's operators:
 
 ### Envelope
 
-Shapes the operator's volume over a note, in four stages. When you press a key it moves from where
-it is to **Level 1** over **Time 1**, then to **Level 2** over **Time 2**, then to **Level 3** over
-**Time 3**, and stays at **Level 3** while you hold the key. When you let go it moves to
-**Level 4** over **Time 4**. Each stage takes its time however far it moves, and changes evenly in
-decibels, which sounds smooth.
+Shapes the operator's volume over a note, from −96 dB (silent) to 0 dB, added to its **Level**.
+It is a curve you draw (see [Drawing envelopes and key scaling](curves.md)). By default each
+operator's envelope runs in straight lines through three stages to its sustain point, holds there
+while you hold the key, then falls to silence when you let go; each operator's stages differ.
 
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| **Time 1** – **Time 4** | 1 ms – 40 s | varies by operator | How long each stage takes. |
-| **Level 1** – **Level 4** | −96 – 0 dB | varies by operator | The level each stage reaches. |
-
-For a note that ends when you let go, leave a carrier's **Level 4** at −96 dB. A carrier whose
-**Level 4** is higher keeps sounding after you let go, until its voice is needed for another note.
+For a note that ends when you let go, end a carrier's envelope at −96 dB. A carrier whose envelope
+ends higher keeps sounding after you let go, until its voice is needed for another note.
 
 ### Key scaling
 
 Makes the operator louder or softer, and faster or slower, across the keyboard: for example, a
-modulator that dims in the high notes so they don't get shrill.
+modulator that dims in the high notes so they don't get shrill. Two curves you draw over the
+keyboard, both flat at 0 by default:
 
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| **Break point** | 0 – 127 | 60 (middle C) | The key where the level is unchanged. |
-| **Left depth**, **Right depth** | 0 – 48 dB | 0 dB | How much the level changes, reached four octaves below or above the break point. |
-| **Left curve**, **Right curve** | -lin, -exp, +exp, +lin | -lin | **-** lowers the level away from the break point, **+** raises it. **lin** changes evenly; **exp** changes little near the break point and more further away. |
-| **Rate scaling** | 0 – 1 | 0 | Makes the envelope faster in higher notes and slower in lower ones. At 1 its times halve every two octaves above middle C. |
+- **Level** — −48 to +48 dB, added to the operator's level at each key.
+- **Rate** — −3 to +3. How much faster the envelope runs at each key: each step up doubles its
+  speed, so at 1 the envelope takes half as long, and at −1 twice as long.
 
 ## The other controls
 

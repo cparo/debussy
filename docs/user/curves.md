@@ -1,0 +1,53 @@
+# Drawing envelopes and key scaling
+
+The **Subtractive Synth** and the **FM Synth** shape their notes with curves you draw: each
+envelope, and the FM Synth's key scaling. You can draw any shape, not only a few fixed stages.
+
+## Tiles
+
+In the synth's controls, each envelope and key-scaling strip starts with a small picture of its
+curve, called a tile. Click a tile to open that curve in the editor. A strip with two curves, such
+as an FM operator's **Key scaling**, captions each tile (**Level**, **Rate**).
+
+## The editor
+
+The editor takes the place of the controls, with the curve's name above it. Click **×** to go
+back to the controls, or **Reset** to put the curve back to how it started.
+
+- **Add a point** — click anywhere off a point. Debussy adds one there, on a smooth curve.
+- **Move a point** — drag it. A point can't pass its neighbours, and an envelope's first point
+  stays at the start of the note.
+- **Shape the curve** — click a point to select it and show its two handles, then drag a handle to
+  bend the curve on either side. The other handle turns with it, keeping the curve smooth; hold
+  **⌥** (Option) while dragging to move one handle alone, for a sharp corner.
+- **Remove a point** — select it and press **Delete**. A curve keeps at least one point.
+
+A handle dragged past the next point stops at it, and dragging a point close to its neighbour
+shortens the handles between them. A shape the synth can't play, such as a handle that bends the
+curve back in time, is refused: the point stays where it last could be.
+
+You can draw while a song plays. The synth plays your shape as you drag, and the picture above the
+controls shows it when you let go. Each drag, added point or removed point is one step to undo.
+
+## Envelopes
+
+An envelope runs from left to right over the time since you pressed the key. The time line is
+stretched at the start, so a quick attack of a few milliseconds is as easy to draw as a release of
+several seconds; it runs a little past the envelope's last point.
+
+One point can be the **sustain** point, drawn hollow. When you press a key, the envelope plays up
+to the sustain point and stays there while you hold the key; when you let go, it plays the rest.
+The striped gap after the sustain point stands for that hold, however long it lasts.
+**⌘-click** (Command-click) a point to make it the sustain point, or ⌘-click the sustain point to
+have none. With no sustain point the envelope plays straight through when you press a key, and
+letting go makes no difference: use it for drums and plucks.
+
+If you let go before the envelope reaches the sustain point, or play a note again while it is
+still fading, the envelope glides from where it is into the next part rather than jumping, so it
+never clicks.
+
+## Key scaling
+
+A key-scaling curve runs from left to right over the keyboard, from the lowest MIDI note to the
+highest, marked at every other C. Draw it higher where you want more and lower where you want
+less; between and beyond its points it follows the curve, flat past the first and last points.

@@ -108,7 +108,7 @@ The board on the right shows how tracks reach the output: add mixers, buses, eff
 instruments, wire them together and open their controls there. See
 [Routing and effects](effects.md) for each effect's and instrument's controls, and
 [The sampler](sampler.md) and [The FM synthesizer](fm-synth.md) for the instruments with pages of
-their own.
+their own, and [Drawing envelopes and key scaling](curves.md) for the synths' curves.
 
 ## Exporting
 
