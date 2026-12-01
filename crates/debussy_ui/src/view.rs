@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use audio_buffers::Layout;
 use iced::widget::{
     Space, button, canvas, column, container, mouse_area, opaque, pick_list, pin, progress_bar,
-    responsive, row, scrollable, slider, stack, svg, text, text_input, tooltip,
+    responsive, row, rule, scrollable, slider, stack, svg, text, text_input, tooltip,
 };
 use iced::{Alignment, Element, Fill, Length, Padding, Size};
 use project_model::notation::note_label;
@@ -16,11 +16,11 @@ use project_model::{CurveId, Endpoint, NodeKind, SAMPLER_KIND, Side, TrackId, Tr
 use crate::app::{App, Message, NewNode, PaneRow, Renaming};
 use crate::click::{COUNT_IN_BARS, format_bpm};
 use crate::curve_lane::CurveLaneView;
-use crate::focus_target::{focus_target, ringed};
+use crate::effect_display::{DisplayKind, display_area};
 use crate::icon::Icon;
 use crate::menu::{Entry, MENU_WIDTH, Menu, burger, dropdown, gap};
 use crate::midi_edit::KEY_DIALOG_WIDTH;
-use crate::node_dialog::{ConfirmFocus, DialogFocus, DialogMessage};
+use crate::node_dialog::DialogMessage;
 use crate::patch_board::{
     BoardView, Divider, GUTTER_WIDTH, GutterView, PIN_RADIUS, Selection, gutter_pin_x,
 };
@@ -52,8 +52,8 @@ static LOGO: LazyLock<svg::Handle> = LazyLock::new(|| {
 });
 /// The padding inside a node's dialog.
 const DIALOG_PADDING: f32 = 12.0;
-/// The space kept clear at the right of a node dialog's body for its vertical scrollbar: the
-/// scrollbar's default width and a gap.
+/// The space kept clear at the right and bottom of a node dialog's body for its vertical and
+/// horizontal scrollbars: the scrollbar's default width and a gap.
 const BODY_SCROLLBAR_ROOM: f32 = 14.0;
 /// The id of the track or curve name being edited, to focus it.
 pub(crate) const RENAME_INPUT: &str = "rename-track";
@@ -76,8 +76,6 @@ const QUANTIZE_DIALOG_X: f32 = 420.0;
 const CLICK_DIALOG_WIDTH: f32 = 290.0;
 /// The click dialog's height, to open it above the bottom bar.
 const CLICK_DIALOG_HEIGHT: f32 = 390.0;
-/// The delete confirmation's width.
-const CONFIRM_WIDTH: f32 = 280.0;
 /// The height of one item in a dropdown menu, to open the device menu above the bottom bar.
 const MENU_ITEM_HEIGHT: f32 = 27.0;
 
@@ -786,21 +784,6 @@ impl App {
                 .style(theme::bare),
         ]
         .align_y(Alignment::Center);
-        let footer = row![
-            Space::new().width(Fill),
-            ringed(
-                focus_target(
-                    tool(
-                        Face::Label("Delete"),
-                        Some(Message::AskDeleteNode(id)),
-                        false
-                    ),
-                    Message::Dialog(DialogMessage::SetFocus(Some(DialogFocus::Delete))),
-                    false,
-                ),
-                self.focus() == Some(DialogFocus::Delete),
-            ),
-        ];
         let body: Element<'_, Message> = match &node.kind {
             NodeKind::Mixer { channels, .. } => match self.parameters(id) {
                 Some(parameters) => self.mixer_panel(&parameters, *channels),
@@ -829,12 +812,7 @@ impl App {
                 match self.parameters(id) {
                     Some(parameters) => column![
                         zones,
-                        crate::effect_panel::effect_panel(
-                            &parameters,
-                            &node.kind,
-                            self.focus(),
-                            self.display_settings(),
-                        )
+                        crate::effect_panel::effect_panel(&parameters, &node.kind, self.focus())
                     ]
                     .spacing(16)
                     .into(),
@@ -842,67 +820,59 @@ impl App {
                 }
             }
             NodeKind::Effect { .. } | NodeKind::Instrument { .. } => match self.parameters(id) {
-                Some(parameters) => crate::effect_panel::effect_panel(
-                    &parameters,
-                    &node.kind,
-                    self.focus(),
-                    self.display_settings(),
-                ),
+                Some(parameters) => {
+                    crate::effect_panel::effect_panel(&parameters, &node.kind, self.focus())
+                }
                 None => Space::new().into(),
             },
             NodeKind::Bus(_) => Space::new().into(),
             NodeKind::MidiOut { port, name } => self.midi_out_panel(id, port, name),
         };
-        // Room on the right for the body's scrollbar, which floats over its content, so it never
-        // covers the rightmost controls.
+        // The body scrolls both ways in a window filling the rest of the dialog, its scrollbars,
+        // when needed, along the window's right and bottom edges. It is at least as wide as the
+        // window, so rows that fill their width (a sampler's zones) span it; room on its right
+        // and bottom for the scrollbars, which float over it, keeps them off the last controls.
+        let window = size.width - 2.0 * DIALOG_PADDING - BODY_SCROLLBAR_ROOM;
+        let body = column![body, Space::new().width(Length::Fixed(window.max(0.0)))];
         let body = container(body).padding(Padding {
             right: BODY_SCROLLBAR_ROOM,
+            bottom: BODY_SCROLLBAR_ROOM,
             ..Padding::ZERO
         });
-        let dialog = container(column![header, scrollable(body).height(Fill), footer].spacing(12))
+        // An effect's or instrument's display stays fixed at the full dialog width, above a
+        // black line; only the controls beneath it scroll.
+        let display =
+            DisplayKind::of(&node.kind)
+                .zip(self.parameters(id))
+                .map(|(kind, parameters)| {
+                    display_area(kind, &parameters.values(), self.display_settings())
+                });
+        let body = scrollable(body)
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::default(),
+                horizontal: scrollable::Scrollbar::default(),
+            })
+            .width(Fill)
+            .height(Fill);
+        let content = match display {
+            Some(display) => column![
+                header,
+                display,
+                rule::horizontal(1).style(theme::black_rule),
+                body
+            ],
+            None => column![header, body],
+        };
+        let dialog = container(content.spacing(12))
             .padding(DIALOG_PADDING)
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
             .style(theme::panel);
         // A press on the dialog's background, not on a control, takes the keyboard focus away.
-        let dialog = mouse_area(dialog).on_press(Message::Dialog(DialogMessage::SetFocus(None)));
-        if self.dialog.confirming() != Some(id) {
-            return Some(dialog.into());
-        }
-        let title = crate::patch_board::title(&node.kind);
-        let delete_focused = self.dialog.confirm_focus() == Some(ConfirmFocus::Delete);
-        let confirm = container(
-            column![
-                text(format!("Delete the {title} node?")).size(14),
-                row![
-                    Space::new().width(Fill),
-                    // The focused button is lit: what Enter or Space does. Cancel is the default.
-                    tool(
-                        Face::Label("Cancel"),
-                        Some(Message::CancelDelete),
-                        !delete_focused
-                    ),
-                    tool(
-                        Face::Label("Delete"),
-                        Some(Message::DeleteNode(id)),
-                        delete_focused
-                    ),
-                ]
-                .spacing(6),
-            ]
-            .spacing(14),
-        )
-        .padding(16)
-        .width(Length::Fixed(CONFIRM_WIDTH))
-        .style(theme::popup);
         Some(
-            stack![
-                dialog,
-                // A press outside the confirmation cancels it.
-                mouse_area(container(opaque(confirm)).center(Fill).style(theme::scrim))
-                    .on_press(Message::CancelDelete),
-            ]
-            .into(),
+            mouse_area(dialog)
+                .on_press(Message::Dialog(DialogMessage::SetFocus(None)))
+                .into(),
         )
     }
 

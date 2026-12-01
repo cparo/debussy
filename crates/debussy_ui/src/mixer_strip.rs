@@ -6,14 +6,13 @@
 use audio_effects::{Control, Mode, parameter_name};
 use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke};
 use iced::widget::{
-    button, canvas, column, container, row, scrollable, stack, text, text_input, tooltip,
-    vertical_slider,
+    button, canvas, column, container, row, stack, text, text_input, tooltip, vertical_slider,
 };
 use iced::{Alignment, Color, Element, Fill, Length, Point, Rectangle, Renderer, Theme, mouse};
 use signal_graph::ParameterInfo;
 
 use crate::app::{App, Message};
-use crate::effect_panel::{STRIP_SCROLLBAR_GAP, format_value, port_button};
+use crate::effect_panel::{format_value, port_button};
 use crate::focus_target::{focus_target, ringed};
 use crate::node_dialog::{DialogFocus, DialogMessage};
 use crate::node_parameters::NodeParameters;
@@ -50,7 +49,7 @@ const LABEL_SPACING: f32 = 2.0;
 
 /// A mixer dialog control that can hold the keyboard focus. Tab visits them in this order: the
 /// "Channels" field, then each channel's mute, solo, gain port, gain, pan port and pan, from the
-/// first channel to the last; the dialog's "Delete" button follows.
+/// first channel to the last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MixerFocus {
     /// The "Channels" field.
@@ -315,16 +314,7 @@ impl App {
         .spacing(10)
         .align_y(Alignment::Center);
         let strips = row((0..channels).map(|ch| self.strip(parameters, ch))).spacing(4);
-        column![
-            field,
-            // Embedded, so the scrollbar takes its own row below the strips instead of
-            // covering their lowest controls.
-            scrollable(strips).direction(scrollable::Direction::Horizontal(
-                scrollable::Scrollbar::default().spacing(STRIP_SCROLLBAR_GAP),
-            )),
-        ]
-        .spacing(10)
-        .into()
+        column![field, strips].spacing(10).into()
     }
 
     /// One mixer channel of `parameters`: its number, gain, pan, mute and solo. Gain and pan take

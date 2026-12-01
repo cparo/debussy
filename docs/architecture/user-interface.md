@@ -182,7 +182,7 @@ Cut, delete and paste are refused while the transport is playing; copy is not.
 | Key | Action |
 |---|---|
 | ⌘X, ⌘C, ⌘V | Cut, copy, paste |
-| Delete, Backspace | Delete the patch board's selected wire; nothing with a node selected; otherwise the range |
+| Delete, Backspace | Delete the patch board's selected node or wire; otherwise the range |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | Q | Open the quantize dialog ([Quantize](track-pane.md#quantize)) |
 | Escape | Clear the range selection |

@@ -4,7 +4,7 @@
 //!
 //! The focus ring around the focused control carries the id [`FOCUSED`]. [`reveal`] runs two
 //! widget operations: the first finds that ring's bounds, the second scrolls each scrollable
-//! holding it, the dialog body and its horizontal strips, by the least that shows it whole.
+//! holding it, the dialog body, by the least that shows it whole.
 
 use iced::advanced::widget::operation::{Outcome, Scrollable};
 use iced::advanced::widget::{Id, Operation, operate};
