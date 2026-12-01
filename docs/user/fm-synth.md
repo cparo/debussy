@@ -15,10 +15,9 @@ the **+** menu and wire the MIDI track's output to its input. Wire its output to
 outputs. The sustain pedal holds notes, and the pitch-bend wheel bends them.
 
 Click it on the patch board to open its controls. The top row holds the controls for the whole
-sound: **Algorithm**, **Pitch envelope** and **LFO**. Below them, one row per operator, under the
-caption **Operators**, holds that operator's controls, its envelope and its key scaling. The
-columns line up, so you can compare the six operators at a glance. Scroll if the dialog is larger
-than the window.
+sound: **Algorithm**, **Pitch envelope** and **LFO**. Below them, one row per operator holds that
+operator's controls, its envelope and its key scaling. The columns line up, so you can compare the
+six operators at a glance. Scroll if the dialog is larger than the window.
 
 The picture above the controls shows one note as you have set it up, as for the
 [Synthesizer](effects.md#synthesizer): an A above middle C at full strength, held, then let go.

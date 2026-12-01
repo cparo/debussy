@@ -151,7 +151,7 @@ one original default patch and no factory patches.
 - **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
   LFO returns to phase 0.
 - **Dialog rows.** The algorithm, pitch envelope and LFO groups are in row 0; operator *N*'s three
-  groups are in row *N*, so the operators line up as a table, the first captioned "Operators".
+  groups are in row *N*, so the operators line up as a table. No row has a caption.
 - **Display.** Its dialog shows one note it plays, as described in
   `docs/architecture/effect-displays.md` "Synth note display".
 
