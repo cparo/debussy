@@ -101,9 +101,7 @@ impl NoiseParameters {
                 filter("noise filter envelope amount", -5.0, 5.0, 0.0).with_unit("oct"),
             )?,
             amp_velocity: Parameter::new(
-                ParameterInfo::new("noise amp velocity", 0.0, 1.0, 0.7)
-                    .with_group("noise amp envelope")
-                    .in_row(ROW),
+                filter("noise amp velocity", 0.0, 1.0, 0.7).with_label("Amp velocity"),
             )?,
             lfo_rate: Parameter::new(
                 lfo("noise lfo rate", 0.01, 20.0, 5.0)

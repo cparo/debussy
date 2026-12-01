@@ -14,11 +14,11 @@ Add a MIDI track and choose **FM Synth** as its instrument, or add one from **In
 the **+** menu and wire the MIDI track's output to its input. Wire its output to a mixer or the
 outputs. The sustain pedal holds notes, and the pitch-bend wheel bends them.
 
-Click it on the patch board to open its controls. The top row holds the controls for the whole
-sound: **Algorithm**, **LFO** and **Pitch envelope**. Below them, one row per operator holds that
-operator's controls, its envelope and its key scaling. The columns line up, so you can compare the
-six operators at a glance. If the controls do not fit, scroll them; the picture above them stays
-in place.
+Click it on the patch board to open its controls. They sit in one row of strips: first the
+controls for the whole sound, **Algorithm** and **LFO** (with the **Pitch envelope**), then one
+strip per operator, **Operator 1** to **Operator 6**, each holding that operator's controls, its
+envelope and its key scaling. If the controls do not fit, scroll them; the picture above them
+stays in place.
 
 The picture above the controls shows one note as you have set it up, as for the
 [Subtractive Synth](effects.md#subtractive-synth): an A above middle C at full strength, held, then let go.
@@ -40,7 +40,7 @@ connect:
 So a carrier's controls set the loudness and shape of the note, and a modulator's controls set its
 tone.
 
-## The algorithm row
+## The whole sound
 
 - **Algorithm*** — 1 to 32, default 5. Which operators feed which: see
   [The algorithms](#the-algorithms).
@@ -50,15 +50,10 @@ tone.
   sounds looser.
 - **Transpose** — ±24 st, default 0. Shifts every operator in **ratio** mode by whole semitones.
 
-### Pitch envelope
-
-Bends the pitch of every operator in **ratio** mode over the note, for a pitch drop on a drum or
-a swoop into a brass note. It is a curve you draw, from −48 to +48 semitones (see
-[Drawing envelopes and key scaling](curves.md)); by default it stays at 0.
-
 ### LFO
 
-A slow wave that adds vibrato or tremolo to every voice.
+A slow wave that adds vibrato or tremolo to every voice. Its strip also holds the
+**Pitch envelope**.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
@@ -70,9 +65,16 @@ A slow wave that adds vibrato or tremolo to every voice.
 | **Amp depth** | 0 – 1 | 0 | How much it lowers the volume of each operator whose **Amp mod** is up (tremolo, or a wobbling tone on modulators). |
 | **Pitch mod sensitivity** | 0 – 1 | 0.5 | Scales **Pitch depth**. At 1 with full depth the pitch moves an octave each way. |
 
-## An operator row
+### Pitch envelope
 
-Every operator, **Operator 1** to **Operator 6**, has the same controls.
+Bends the pitch of every operator in **ratio** mode over the note, for a pitch drop on a drum or
+a swoop into a brass note. It is a curve you draw, from −48 to +48 semitones (see
+[Drawing envelopes and key scaling](curves.md)); by default it stays at 0.
+
+## An operator
+
+Every operator, **Operator 1** to **Operator 6**, has the same controls in its strip: its
+**Envelope**, **Key level** and **Key rate** curves at the top, then the rest.
 
 ### Operator
 
@@ -117,8 +119,8 @@ Makes the operator louder or softer, and faster or slower, across the keyboard: 
 modulator that dims in the high notes so they don't get shrill. Two curves you draw over the
 keyboard, both flat at 0 by default:
 
-- **Level** — −48 to +48 dB, added to the operator's level at each key.
-- **Rate** — −3 to +3. How much faster the envelope runs at each key: each step up doubles its
+- **Key level** — −48 to +48 dB, added to the operator's level at each key.
+- **Key rate** — −3 to +3. How much faster the envelope runs at each key: each step up doubles its
   speed, so at 1 the envelope takes half as long, and at −1 twice as long.
 
 ## The other controls

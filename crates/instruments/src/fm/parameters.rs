@@ -107,18 +107,22 @@ fn label(name: &str) -> String {
 }
 
 /// The curves an FM synth draws, in the order it reads them (`docs/architecture/instruments.md`
-/// "Curve envelopes"): the pitch envelope, each operator's envelope, then each operator's
-/// keyboard level curve and each one's keyboard rate curve. An operator's default envelope runs
+/// "Curve envelopes"): the pitch envelope, in the LFO's group, each operator's envelope, then
+/// each operator's keyboard level curve and each one's keyboard rate curve, all three in the
+/// operator's group. An operator's default envelope runs
 /// from its rest level through the default patch's three levels, holding at the third, and back
 /// to rest, each segment a straight line in dB; the keyboard curves are flat at 0.
 pub(crate) fn curve_specs() -> Vec<CurveSpec> {
-    let mut specs = vec![CurveSpec::envelope(
-        "pitch envelope",
-        "pitch envelope",
-        0,
-        (PITCH, "st"),
-        InstrumentCurve::lines(&[(0.0, 0.0), (0.1, 0.0)], Some(0)),
-    )];
+    let mut specs = vec![
+        CurveSpec::envelope(
+            "pitch envelope",
+            "lfo",
+            0,
+            (PITCH, "st"),
+            InstrumentCurve::lines(&[(0.0, 0.0), (0.1, 0.0)], Some(0)),
+        )
+        .with_label("Pitch envelope"),
+    ];
     for (i, patch) in PATCH.iter().enumerate() {
         let n = i + 1;
         let [t1, t2, t3, t4] = patch.times.map(f64::from);
@@ -130,37 +134,32 @@ pub(crate) fn curve_specs() -> Vec<CurveSpec> {
             (t1 + t2 + t3, l3),
             (t1 + t2 + t3 + t4, rest),
         ];
-        specs.push(CurveSpec::envelope(
-            format!("op {n} envelope"),
-            format!("operator {n} envelope"),
-            row(n),
-            (AMP_DB, "dB"),
-            InstrumentCurve::lines(&points, Some(3)),
-        ));
+        specs.push(
+            CurveSpec::envelope(
+                format!("op {n} envelope"),
+                format!("operator {n}"),
+                0,
+                (AMP_DB, "dB"),
+                InstrumentCurve::lines(&points, Some(3)),
+            )
+            .with_label("Envelope"),
+        );
     }
     for (name, label, range) in [
-        ("key level", "Level", (KEY_LEVEL, "dB")),
-        ("key rate", "Rate", (KEY_RATE, "oct")),
+        ("key level", "Key level", (KEY_LEVEL, "dB")),
+        ("key rate", "Key rate", (KEY_RATE, "oct")),
     ] {
         for n in 1..=OPERATORS {
             specs.push(CurveSpec::key(
                 (format!("op {n} {name}"), label),
-                format!("operator {n} key scaling"),
-                row(n),
+                format!("operator {n}"),
+                0,
                 range,
                 0.0,
             ));
         }
     }
     specs
-}
-
-/// The dialog row of operator `n` (from 1).
-fn row(n: usize) -> u32 {
-    // At most 6.
-    #[allow(clippy::cast_possible_truncation)]
-    let row = n as u32;
-    row
 }
 
 /// One operator's parameters: its oscillator, level and sensitivities. Its envelope and
@@ -176,16 +175,14 @@ pub(crate) struct OperatorParameters {
 }
 
 impl OperatorParameters {
-    /// Operator `n`'s parameters (from 1), drawn in dialog row `n`.
+    /// Operator `n`'s parameters (from 1), drawn at the end of the dialog's top row.
     fn new(n: usize) -> Result<Self, Error> {
         let patch = &PATCH[n - 1];
-        let row = row(n);
         let group = format!("operator {n}");
         let info = |name: &str, min, max, default| {
             ParameterInfo::new(format!("op {n} {name}"), min, max, default)
                 .with_label(label(name))
                 .with_group(&group)
-                .in_row(row)
         };
         let mode = info("mode", 0.0, 1.0, 0.0).with_scale(Scale::Choice(names(&MODES)));
         Ok(OperatorParameters {
@@ -381,21 +378,11 @@ mod tests {
     }
 
     #[test]
-    fn test_operators_are_one_row_each_aligned_under_the_globals() -> Result<(), Error> {
+    fn test_every_group_is_in_the_top_row() -> Result<(), Error> {
         let p = Parameters::new()?;
-        assert_eq!(p.algorithm.info().row, 0);
-        assert_eq!(p.lfo_rate.info().row, 0);
         assert!(p.algorithm.info().stopped_only);
-        for (i, op) in p.operators.iter().enumerate() {
-            for parameter in op.all() {
-                assert_eq!(
-                    parameter.info().row as usize,
-                    i + 1,
-                    "{}",
-                    parameter.info().name
-                );
-            }
-        }
+        assert!(p.all().iter().all(|q| q.info().row == 0));
+        assert_eq!(p.operators[5].level.info().group, "operator 6");
         assert_eq!(
             p.operators[2].amp_mod.info().label.as_deref(),
             Some("Amp mod")
@@ -421,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn test_curve_specs_are_valid_named_once_and_in_their_rows() {
+    fn test_curve_specs_are_valid_named_once_and_in_their_groups() {
         let specs = curve_specs();
         assert_eq!(specs.len(), 1 + 3 * OPERATORS);
         for (n, spec) in specs.iter().enumerate() {
@@ -432,11 +419,12 @@ mod tests {
             );
             assert_eq!(spec.check(&spec.default), Ok(()), "{}", spec.name);
         }
-        assert_eq!(specs[0].row, 0);
+        assert!(specs.iter().all(|s| s.row == 0 && !s.label.is_empty()));
+        assert_eq!(specs[0].group, "lfo");
         assert_eq!(specs[6].name, "op 6 envelope");
-        assert_eq!(specs[6].row, 6);
+        assert_eq!(specs[6].group, "operator 6");
         assert_eq!(specs[7].name, "op 1 key level");
         assert_eq!(specs[18].name, "op 6 key rate");
-        assert_eq!(specs[18].group, "operator 6 key scaling");
+        assert_eq!(specs[18].group, "operator 6");
     }
 }

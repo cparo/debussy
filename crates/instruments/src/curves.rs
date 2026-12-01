@@ -132,8 +132,8 @@ pub struct CurveSpec {
     pub unit: &'static str,
     /// The dialog group it is drawn in.
     pub group: String,
-    /// Its caption within that group, such as `"Level"`; empty when it is the group's only
-    /// curve and the group's heading names it.
+    /// Its caption within that group, such as `"Key level"`; empty when the group's heading
+    /// names it.
     pub label: &'static str,
     /// The dialog row of that group.
     pub row: u32,
@@ -181,6 +181,12 @@ impl CurveSpec {
             row,
             default: InstrumentCurve::lines(&[(0.0, value), (127.0, value)], None),
         }
+    }
+
+    /// This spec captioned `label` within its group, such as `"Pitch envelope"` in the LFO's.
+    pub(crate) fn with_label(mut self, label: &'static str) -> Self {
+        self.label = label;
+        self
     }
 
     /// Checks that `curve` is a valid curve of this spec: an envelope within
