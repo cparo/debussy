@@ -11,8 +11,8 @@ use modulation::{Curve, Handle, Point};
 use std::sync::Arc;
 
 use project_model::{
-    AudioFile, Clip, Control, Destination, Endpoint, NodeKind, Note, Position, Range, Sequence,
-    Session, Source, State, WireHandle, WirePoint, WireShape,
+    AudioFile, Clip, Control, Destination, Endpoint, InstrumentCurve, NodeKind, Note, Position,
+    Range, Sequence, Session, Source, State, WireHandle, WirePoint, WireShape,
 };
 use project_storage::{Bundle, Error as StorageError, FORMAT_VERSION, MAX_FILE_BYTES};
 
@@ -186,11 +186,38 @@ fn random_session(random: &mut Random) -> Result<Session, Box<dyn Error>> {
     let mut synth_parameters = BTreeMap::new();
     synth_parameters.insert("cutoff".to_owned(), random.below(10_000) as f32 + 20.5);
     // An instrument this build does not know is kept as saved.
+    let future_curve = InstrumentCurve::lines(&[(-1.0, 1e6), (3.5, -2.25)], Some(0));
     let synth = session.add_node(NodeKind::Instrument {
         kind: "from-the-future".to_owned(),
         parameters: synth_parameters,
         zones: Vec::new(),
+        curves: BTreeMap::from([("shape".to_owned(), future_curve)]),
     })?;
+    // An FM synth with drawn curves: an envelope with handles and a sustain, and a keyboard
+    // curve.
+    let fm_keys = session.add_midi_track("FM keys")?;
+    let fm = session.set_instrument(fm_keys, "fm")?;
+    let attack = (1 + random.below(100)) as f64 / 1_000.0;
+    let mut envelope = InstrumentCurve::lines(
+        &[
+            (0.0, -96.0),
+            (attack, 0.0),
+            (attack + 0.5, -12.5),
+            (attack + 1.5, -96.0),
+        ],
+        Some(2),
+    );
+    envelope.anchors[0].out_handle = modulation::AnchorHandle::new(0.0, 60.25);
+    session.set_instrument_curve(fm, "op 2 envelope", Some(envelope))?;
+    let tilt = random.below(48) as f32 - 24.0;
+    session.set_instrument_curve(
+        fm,
+        "op 1 key level",
+        Some(InstrumentCurve::lines(
+            &[(21.0, tilt), (108.0, -tilt)],
+            None,
+        )),
+    )?;
     session.connect(Endpoint::Track(keys), 0, Endpoint::Node(synth), 0)?;
     session.connect(Endpoint::Node(synth), 0, Endpoint::Output, 0)?;
     let hardware = session.add_midi_track("Hardware")?;

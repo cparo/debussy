@@ -5,12 +5,13 @@
 //! picture is drawn again only when the curve, the tone or its size changes (ADR-0095).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use audio_effects::Curve;
 use iced::widget::canvas::{Cache, Geometry, Program};
 use iced::widget::{canvas, container};
 use iced::{Element, Fill, Length, Rectangle, Renderer, Size, Theme, mouse};
-use instruments::{Note, NoteCurve};
+use instruments::{InstrumentCurve, Note, NoteCurve};
 use project_model::NodeKind;
 
 use crate::app::Message;
@@ -94,12 +95,12 @@ pub struct DisplayContext {
 
 /// The kind of node a display area belongs to, by its kind id: which registry to ask for its
 /// picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DisplayKind<'a> {
     /// A built-in effect, such as `"parametric-eq"`.
     Effect(&'a str),
-    /// A built-in instrument, such as `"synth"`.
-    Instrument(&'a str),
+    /// A built-in instrument, such as `"synth"`, with its drawn curves.
+    Instrument(&'a str, &'a BTreeMap<String, InstrumentCurve>),
 }
 
 impl<'a> DisplayKind<'a> {
@@ -108,7 +109,9 @@ impl<'a> DisplayKind<'a> {
     pub(crate) fn of(node: &'a NodeKind) -> Option<DisplayKind<'a>> {
         match node {
             NodeKind::Effect { kind, .. } => Some(DisplayKind::Effect(kind)),
-            NodeKind::Instrument { kind, .. } => Some(DisplayKind::Instrument(kind)),
+            NodeKind::Instrument { kind, curves, .. } => {
+                Some(DisplayKind::Instrument(kind, curves))
+            }
             _ => None,
         }
     }
@@ -133,8 +136,8 @@ impl Picture {
         frames_per_whole_note: f64,
     ) -> Option<Picture> {
         match kind {
-            DisplayKind::Instrument(id) => {
-                instruments::note_curve(id, values, sample_rate).map(Picture::Note)
+            DisplayKind::Instrument(id, curves) => {
+                instruments::note_curve(id, values, curves, sample_rate).map(Picture::Note)
             }
             DisplayKind::Effect(id) => {
                 audio_effects::curve(id, values, sample_rate, frames_per_whole_note)
@@ -339,6 +342,9 @@ fn physical(logical: f32, scale: f32) -> u32 {
 mod tests {
     use super::*;
 
+    /// No drawn curves: every instrument curve at its default.
+    const NO_CURVES: BTreeMap<String, InstrumentCurve> = BTreeMap::new();
+
     /// Display settings for the display-area tests.
     const SETTINGS: DisplaySettings = DisplaySettings {
         tone: Tone::Dark,
@@ -466,17 +472,34 @@ mod tests {
     #[test]
     fn test_picture_height_is_half_for_a_note() -> Result<(), Box<dyn std::error::Error>> {
         let synth = values_with("synth", &[]).ok_or("no synth")?;
-        let note = Picture::of(DisplayKind::Instrument("synth"), &synth, 48_000, 96_000.0)
-            .ok_or("no note")?;
+        let note = Picture::of(
+            DisplayKind::Instrument("synth", &NO_CURVES),
+            &synth,
+            48_000,
+            96_000.0,
+        )
+        .ok_or("no note")?;
         assert_eq!(note.height(), 160.0);
         let eq = values_with("parametric-eq", &[]).ok_or("no eq")?;
         let effect = Picture::of(DisplayKind::Effect("parametric-eq"), &eq, 48_000, 96_000.0)
             .ok_or("no eq")?;
         assert_eq!(effect.height(), 320.0);
-        assert!(Picture::of(DisplayKind::Instrument("sampler"), &[], 48_000, 96_000.0).is_none());
+        assert!(
+            Picture::of(
+                DisplayKind::Instrument("sampler", &NO_CURVES),
+                &[],
+                48_000,
+                96_000.0
+            )
+            .is_none()
+        );
         // An instrument's kind is not looked up among the effects, nor the reverse.
         assert!(Picture::of(DisplayKind::Effect("synth"), &synth, 48_000, 96_000.0).is_none());
-        let _area = display_area(DisplayKind::Instrument("synth"), &synth, SETTINGS);
+        let _area = display_area(
+            DisplayKind::Instrument("synth", &NO_CURVES),
+            &synth,
+            SETTINGS,
+        );
         Ok(())
     }
 
@@ -488,7 +511,7 @@ mod tests {
         let view = |changes: &[(&str, f32)]| -> Option<DisplayView> {
             Some(DisplayView {
                 picture: Picture::of(
-                    DisplayKind::Instrument("synth"),
+                    DisplayKind::Instrument("synth", &NO_CURVES),
                     &values_with("synth", changes)?,
                     48_000,
                     96_000.0,
@@ -519,7 +542,7 @@ mod tests {
     fn test_note_picture_is_drawn_at_physical_size_and_keeps_its_note()
     -> Result<(), Box<dyn std::error::Error>> {
         let picture = Picture::of(
-            DisplayKind::Instrument("synth"),
+            DisplayKind::Instrument("synth", &NO_CURVES),
             &values_with("synth", &[]).ok_or("no synth")?,
             48_000,
             0.0,

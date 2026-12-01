@@ -745,6 +745,7 @@ mod tests {
             kind: "synth".to_owned(),
             parameters: BTreeMap::new(),
             zones: Vec::new(),
+            curves: Default::default(),
         })?;
         let infos = f
             .catalog
@@ -775,12 +776,11 @@ mod tests {
             "oscillator 1",
             "oscillator 2",
             "filter",
-            "filter envelope",
+            // The filter envelopes are drawn curves, with no parameter to focus.
             "amp envelope",
             "lfo",
             "noise",
             "noise filter",
-            "noise filter envelope",
             "noise amp envelope",
             "noise lfo",
         ];

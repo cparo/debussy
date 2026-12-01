@@ -83,6 +83,7 @@ impl NewNode {
                 kind: kind.to_owned(),
                 parameters: std::collections::BTreeMap::new(),
                 zones: Vec::new(),
+                curves: Default::default(),
             },
             NewNode::MidiOut => NodeKind::MidiOut {
                 port: String::new(),

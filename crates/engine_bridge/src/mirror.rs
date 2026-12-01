@@ -109,10 +109,23 @@ fn add(graph: &mut Graph, target: &NodeTarget) -> Result<GraphNodeId, MirrorErro
                 processor(shape).unwrap_or_else(|| Box::new(audio_effects::Silence::new(1, 1)));
             // Values set before the node is added are what it starts from, with no ramp in.
             set_values(&node.parameters(), &target.parameters);
-            graph.add_node(node)
+            let id = graph.add_node(node);
+            draw_curves(graph, id, target)?;
+            id
         }
     };
     Ok(id)
+}
+
+/// Hands instrument `id` the curves `target` draws, baked off the audio thread; the running node
+/// takes them at the next plan without being replaced. Nothing for a shape that draws no curves.
+fn draw_curves(graph: &mut Graph, id: GraphNodeId, target: &NodeTarget) -> Result<(), MirrorError> {
+    if let Shape::Instrument(kind, _) = &target.shape
+        && let Some(data) = instruments::bake_curves(kind, &target.instrument_curves)
+    {
+        graph.set_node_data(id, data)?;
+    }
+    Ok(())
 }
 
 /// Sets each of `parameters` to its value in `wanted`, or its default.
@@ -346,6 +359,8 @@ impl Mirror {
                     }
                 }
                 set_parameters(graph, id, &new.parameters, None);
+                // The graph keeps the old node's data for the new one; a new kind needs its own.
+                draw_curves(graph, id, &new)?;
                 self.nodes.insert(key, MirroredNode { id, target: new });
             } else {
                 self.remove_node(graph, key)?;
@@ -385,6 +400,9 @@ impl Mirror {
                     }
                     if let (Some(curve), true) = (&new.curve, old.target.curve != new.curve) {
                         graph.set_curve(old.id, std::sync::Arc::clone(curve))?;
+                    }
+                    if old.target.instrument_curves != new.instrument_curves {
+                        draw_curves(graph, old.id, new)?;
                     }
                     old.target = new.clone();
                 }

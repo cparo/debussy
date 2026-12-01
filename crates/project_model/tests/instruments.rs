@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::error::Error as StdError;
 
 use audio_buffers::Layout;
-use project_model::{Endpoint, Error, NodeKind, Session, Side};
+use project_model::{Endpoint, Error, InstrumentCurve, NodeKind, Session, Side};
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
@@ -15,6 +15,7 @@ fn unknown_instrument() -> NodeKind {
         kind: "from-the-future".to_owned(),
         parameters: BTreeMap::new(),
         zones: Vec::new(),
+        curves: Default::default(),
     }
 }
 
@@ -268,5 +269,66 @@ fn test_set_instrument_on_audio_track_refused() -> TestResult {
         session.set_instrument(track, "synth"),
         Err(Error::KindMismatch)
     );
+    Ok(())
+}
+
+/// The curves of instrument `node` in `session`.
+fn curves_of(
+    session: &Session,
+    node: project_model::NodeId,
+) -> Result<BTreeMap<String, InstrumentCurve>, Box<dyn StdError>> {
+    match &session.state().node(node).ok_or("no node")?.kind {
+        NodeKind::Instrument { curves, .. } => Ok(curves.clone()),
+        _ => Err("not an instrument".into()),
+    }
+}
+
+#[test]
+fn test_set_instrument_curve_draws_resets_and_undoes() -> TestResult {
+    let mut session = Session::new();
+    let track = session.add_midi_track("m")?;
+    let synth = session.set_instrument(track, "synth")?;
+    let curve = InstrumentCurve::lines(&[(0.0, -96.0), (0.1, 0.0), (0.5, -96.0)], Some(1));
+    session.set_instrument_curve(synth, "amp envelope", Some(curve.clone()))?;
+    assert_eq!(
+        curves_of(&session, synth)?.get("amp envelope"),
+        Some(&curve)
+    );
+    session.set_instrument_curve(synth, "amp envelope", None)?;
+    assert!(curves_of(&session, synth)?.is_empty());
+    session.undo();
+    assert_eq!(
+        curves_of(&session, synth)?.get("amp envelope"),
+        Some(&curve)
+    );
+    session.undo();
+    assert!(curves_of(&session, synth)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn test_set_instrument_curve_refuses_unknown_names_bad_curves_and_other_nodes() -> TestResult {
+    let mut session = Session::new();
+    let track = session.add_midi_track("m")?;
+    let synth = session.set_instrument(track, "synth")?;
+    let flat = InstrumentCurve::lines(&[(0.0, -6.0)], None);
+    assert!(matches!(
+        session.set_instrument_curve(synth, "no such curve", Some(flat.clone())),
+        Err(Error::InvalidInstrumentCurve(_))
+    ));
+    let loud = InstrumentCurve::lines(&[(0.0, 12.0)], None);
+    assert!(matches!(
+        session.set_instrument_curve(synth, "amp envelope", Some(loud)),
+        Err(Error::InvalidInstrumentCurve(_))
+    ));
+    let bus = session.add_node(NodeKind::Bus(Layout::Stereo))?;
+    assert_eq!(
+        session.set_instrument_curve(bus, "amp envelope", Some(flat.clone())),
+        Err(Error::WrongNodeKind(bus))
+    );
+    // A kind no build knows keeps whatever curves it carries, within the limits.
+    let unknown = session.add_node(unknown_instrument())?;
+    session.set_instrument_curve(unknown, "anything", Some(flat))?;
+    assert_eq!(curves_of(&session, unknown)?.len(), 1);
     Ok(())
 }

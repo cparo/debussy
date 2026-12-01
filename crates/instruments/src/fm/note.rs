@@ -2,12 +2,18 @@
 //! ADR-0172): one note rendered offline by the voice code [`Fm`](super::Fm) plays with, on state
 //! of its own, so it never touches a running synth.
 
+use std::collections::BTreeMap;
+
 use dsp::db_to_gain;
 use modulation::Lfo;
 use signal_graph::Parameter;
 
 use super::algorithms::OPERATORS;
-use super::{Block, LFO_SEED, Parameters, Tone, Values, configure, configure_lfo, render};
+use super::{
+    Block, KEY_RATE, LFO_SEED, OP_ENV, Parameters, Tone, Values, configure, configure_lfo,
+    curve_specs, render,
+};
+use crate::curves::{BakedCurves, InstrumentCurve};
 use crate::note_curve::{Envelopes, NOTE, NoteCurve, Source};
 
 /// A fresh set of parameters at `values` (in declaration order, clamped and rounded as a
@@ -31,11 +37,15 @@ fn to_default<'a>(parameters: impl IntoIterator<Item = &'a Parameter>) {
     }
 }
 
-/// The note curve of an FM synth whose parameters stand at `values` (in declaration order), at
-/// `sample_rate`; `None` for values of the wrong length. The values that cannot change a lone
-/// note at full velocity and no bend are set to their defaults, so changing one leaves the curve
-/// equal.
-pub(crate) fn note_curve(values: &[f32], sample_rate: u32) -> Option<NoteCurve> {
+/// The note curve of an FM synth whose parameters stand at `values` (in declaration order) with
+/// `curves` drawn, at `sample_rate`; `None` for values of the wrong length. The values that
+/// cannot change a lone note at full velocity and no bend are set to their defaults, so changing
+/// one leaves the curve equal.
+pub(crate) fn note_curve(
+    values: &[f32],
+    curves: &BTreeMap<String, InstrumentCurve>,
+    sample_rate: u32,
+) -> Option<NoteCurve> {
     let p = parameters_at(values)?;
     to_default([&p.voices, &p.bend_range]);
     to_default(p.operators.iter().map(|op| &op.velocity));
@@ -49,25 +59,42 @@ pub(crate) fn note_curve(values: &[f32], sample_rate: u32) -> Option<NoteCurve> 
         ]);
     }
     let algorithm = super::ALGORITHMS[p.algorithm_index()];
-    let mut envelopes = Envelopes {
-        settle: 0.0,
-        release: 0.0,
-    };
+    let specs = curve_specs();
+    let (mut settle, mut release) = (0.0_f64, 0.0_f64);
     for i in (0..OPERATORS).filter(|&i| algorithm.is_carrier(i)) {
-        let times = p.operators[i].envelope.times();
-        envelopes.settle = envelopes.settle.max(times[0] + times[1] + times[2]);
-        envelopes.release = envelopes.release.max(times[3]);
+        let envelope = specs[OP_ENV + i].pick(curves);
+        // The specs list the envelopes (pitch, then one per operator) before the key curves.
+        let key_rate = &specs[OP_ENV + OPERATORS + KEY_RATE + i];
+        let rate = f64::from(key_rate.value_at(curves, NOTE.into())).exp2();
+        settle = settle.max(envelope.settle() / rate);
+        release = release.max(envelope.release() / rate);
     }
+    // At most minutes, well inside `f32`.
+    #[allow(clippy::cast_possible_truncation)]
+    let envelopes = Envelopes {
+        settle: settle as f32,
+        release: release as f32,
+    };
+    let kept = specs
+        .iter()
+        .filter_map(|spec| curves.get_key_value(&spec.name))
+        .map(|(name, curve)| (name.clone(), curve.clone()))
+        .collect();
     let values = p.all().iter().map(Parameter::get).collect();
-    Some(NoteCurve::new(Source::Fm, values, sample_rate, envelopes))
+    Some(NoteCurve::new(
+        Source::Fm,
+        (values, kept),
+        sample_rate,
+        envelopes,
+    ))
 }
 
-/// `frames` samples of an A4 at velocity 127 from an FM synth at `values`, at `sample_rate`,
-/// released at frame `gate_off`, after the output gain: what a running synth with the same
-/// values, prepared at the same rate, plays for that note from rest. Silence for values of the
-/// wrong length. Allocates.
+/// `frames` samples of an A4 at velocity 127 from an FM synth at `values` with `curves` drawn,
+/// at `sample_rate`, released at frame `gate_off`, after the output gain: what a running synth
+/// with the same values and curves, prepared at the same rate, plays for that note from rest.
+/// Silence for values of the wrong length. Allocates.
 pub(crate) fn render_note(
-    values: &[f32],
+    (values, curves): (&[f32], &BTreeMap<String, InstrumentCurve>),
     sample_rate: u32,
     gate_off: usize,
     frames: usize,
@@ -80,27 +107,29 @@ pub(crate) fn render_note(
     // Sample rates are exact in `f32` well past any audio rate.
     #[allow(clippy::cast_precision_loss)]
     let rate = sample_rate as f32;
+    let curves = BakedCurves::bake(&curve_specs(), curves);
     let mut pool = Tone::pool(1, rate);
     let block = Block::new(&p, rate);
     for voice in pool.voices.iter_mut() {
-        configure(voice, &block);
-        voice.reset();
+        configure(voice, &block, &curves);
+        voice.reset(&curves);
     }
     let mut lfo = Lfo::new(sample_rate, LFO_SEED);
     configure_lfo(&mut lfo, &p);
     let values = Values::of(&p);
     let gain = db_to_gain(p.gain.get());
-    pool.note_on(NOTE, 1.0, 1, 0.0, false, p.osc_key_sync.get() >= 0.5);
+    let sync = p.osc_key_sync.get() >= 0.5;
+    pool.note_on(NOTE, 1.0, 1, 0.0, false, (sync, &curves));
     for (n, out) in out.iter_mut().enumerate() {
         if n == gate_off {
-            pool.note_off(NOTE);
+            pool.note_off(NOTE, &curves);
         }
         let frame = block.frame(&values, lfo.next_value());
         if pool.voices[0].is_free() {
             continue;
         }
-        let sample = render(&mut pool.voices[0], &frame);
-        *out = sample * pool.step_fade(0, 0.0) * gain;
+        let sample = render(&mut pool.voices[0], &frame, &curves);
+        *out = sample * pool.step_fade(0, 0.0, &curves) * gain;
     }
     out
 }
@@ -111,6 +140,22 @@ mod tests {
 
     use super::*;
 
+    /// The curves of the default patch with `drawn` set by name.
+    fn curves(drawn: &[(&str, InstrumentCurve)]) -> BTreeMap<String, InstrumentCurve> {
+        drawn
+            .iter()
+            .map(|(name, c)| ((*name).to_owned(), c.clone()))
+            .collect()
+    }
+
+    /// An envelope that rises to 0 dB in 1 ms, holds there, and releases over 0.5 s.
+    fn full() -> InstrumentCurve {
+        InstrumentCurve::lines(
+            &[(0.0, -96.0), (0.001, 0.0), (0.002, 0.0), (0.502, -96.0)],
+            Some(2),
+        )
+    }
+
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     const RATE: u32 = 48_000;
@@ -120,26 +165,36 @@ mod tests {
         Ok(crate::registry::values_with("fm", changes).ok_or("no fm")?)
     }
 
-    /// `frames` of a held A4 from the defaults with `changes`.
+    /// `frames` of a held A4 from the defaults with `changes` and operators `full` drawn with
+    /// [`full`] envelopes.
     fn held(
         changes: &[(&str, f32)],
+        full_ops: &[usize],
         frames: usize,
     ) -> Result<Vec<f32>, Box<dyn std::error::Error>> {
-        Ok(render_note(&values_with(changes)?, RATE, frames, frames))
+        let names: Vec<String> = full_ops
+            .iter()
+            .map(|n| format!("op {n} envelope"))
+            .collect();
+        let drawn: Vec<(&str, InstrumentCurve)> =
+            names.iter().map(|n| (n.as_str(), full())).collect();
+        let values = values_with(changes)?;
+        Ok(render_note(
+            (&values, &curves(&drawn)),
+            RATE,
+            frames,
+            frames,
+        ))
     }
 
-    /// A lone carrier, operator 1, at 0 dB with a flat envelope, on algorithm 32, every other
-    /// operator silent, at 0 dB gain.
+    /// A lone carrier, operator 1, at 0 dB (with a [`full`] envelope), on algorithm 32, every
+    /// other operator silent, at 0 dB gain.
     fn lone_carrier() -> Vec<(String, f32)> {
         let mut changes = vec![
             ("algorithm".to_owned(), 31.0),
             ("gain".to_owned(), 0.0),
             ("op 1 level".to_owned(), 0.0),
-            ("op 1 time 1".to_owned(), 0.001),
         ];
-        for n in 1..=3 {
-            changes.push((format!("op 1 level {n}"), 0.0));
-        }
         for op in 2..=6 {
             changes.push((format!("op {op} level"), -96.0));
         }
@@ -168,7 +223,7 @@ mod tests {
 
     #[test]
     fn test_render_lone_carrier_is_a_full_scale_sine_at_the_note() -> TestResult {
-        let note = held(&as_refs(&lone_carrier()), 48_000)?;
+        let note = held(&as_refs(&lone_carrier()), &[1], 48_000)?;
         let settled = &note[480..];
         let peak = settled.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!((peak - 1.0).abs() < 1e-3, "{peak}");
@@ -187,14 +242,14 @@ mod tests {
         let mut changes = lone_carrier();
         changes.push(("op 1 mode".to_owned(), 1.0));
         changes.push(("op 1 fixed".to_owned(), 1_000.0));
-        let note = held(&as_refs(&changes), 48_000)?;
+        let note = held(&as_refs(&changes), &[1], 48_000)?;
         let crossings = note
             .windows(2)
             .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
             .count();
         assert!((crossings as f32 - 1_000.0).abs() <= 2.0, "{crossings}");
         changes.push(("op 1 detune".to_owned(), 50.0));
-        let note = held(&as_refs(&changes), 48_000)?;
+        let note = held(&as_refs(&changes), &[1], 48_000)?;
         let crossings = note
             .windows(2)
             .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
@@ -214,10 +269,7 @@ mod tests {
         for level in [-96.0, -30.0, -12.0, 0.0] {
             let mut changes = base.clone();
             changes.push(("op 2 level".to_owned(), level));
-            for n in 1..=3 {
-                changes.push((format!("op 2 level {n}"), 0.0));
-            }
-            let note = held(&as_refs(&changes), 16_384)?;
+            let note = held(&as_refs(&changes), &[1, 2], 16_384)?;
             energies.push(energy_above(&note[4_096..], note_to_hz(69.0))?);
         }
         assert!(energies[0] < 0.01, "{energies:?}");
@@ -233,10 +285,7 @@ mod tests {
         // Algorithm 32's feedback is on operator 6: make it the carrier that sounds.
         changes.retain(|(n, _)| n != "op 6 level");
         changes.push(("op 6 level".to_owned(), 0.0));
-        for n in 1..=3 {
-            changes.push((format!("op 6 level {n}"), 0.0));
-        }
-        let note = held(&as_refs(&changes), 48_000)?;
+        let note = held(&as_refs(&changes), &[1, 6], 48_000)?;
         assert!(note.iter().all(|s| s.is_finite() && s.abs() <= 2.0 + 1e-3));
         let brighter = energy_above(&note[4_096..], note_to_hz(69.0))?;
         assert!(brighter > 0.1, "{brighter}");
@@ -246,8 +295,9 @@ mod tests {
     #[test]
     fn test_render_voice_frees_itself_after_the_carriers_release() -> TestResult {
         let values = values_with(&as_refs(&lone_carrier()))?;
-        let note = render_note(&values, RATE, 4_800, 48_000);
-        // Release time 4 defaults to 0.5 s on operator 1: silent by then.
+        let drawn = curves(&[("op 1 envelope", full())]);
+        let note = render_note((&values, &drawn), RATE, 4_800, 48_000);
+        // Operator 1 releases over 0.5 s: silent by then.
         assert!(note[4_800 + 25_000..].iter().all(|s| *s == 0.0));
         assert!(note[4_800 + 1_000] != 0.0);
         Ok(())
@@ -255,23 +305,40 @@ mod tests {
 
     #[test]
     fn test_note_curve_span_follows_the_carriers_envelopes() -> TestResult {
-        let curve = note_curve(
-            &values_with(&[
-                ("op 1 time 1", 0.5),
-                ("op 1 time 2", 0.5),
-                ("op 1 time 3", 0.5),
-                ("op 1 time 4", 1.0),
-                ("op 3 time 3", 0.1),
-                ("op 5 time 3", 0.1),
-                ("op 2 time 3", 9.0),
-            ])?,
-            RATE,
-        )
-        .ok_or("no curve")?;
+        let short = InstrumentCurve::lines(&[(0.0, -96.0), (0.1, 0.0), (0.2, -96.0)], Some(1));
+        let slow = InstrumentCurve::lines(&[(0.0, -96.0), (9.0, 0.0), (9.5, -96.0)], Some(1));
+        let carrier = InstrumentCurve::lines(
+            &[
+                (0.0, -96.0),
+                (0.5, 0.0),
+                (1.0, -10.0),
+                (1.5, -20.0),
+                (2.5, -96.0),
+            ],
+            Some(3),
+        );
+        let mut drawn = curves(&[
+            ("op 1 envelope", carrier),
+            ("op 3 envelope", short.clone()),
+            ("op 5 envelope", short),
+            ("op 2 envelope", slow),
+        ]);
+        let curve = note_curve(&values_with(&[])?, &drawn, RATE).ok_or("no curve")?;
         assert!(
             (curve.gate_off() - 1.75).abs() < 1e-3,
             "{}",
             curve.gate_off()
+        );
+        // A keyboard rate curve that plays operator 1 twice as fast at A4 halves its time.
+        drawn.insert(
+            "op 1 key rate".to_owned(),
+            InstrumentCurve::lines(&[(0.0, 1.0)], None),
+        );
+        let faster = note_curve(&values_with(&[])?, &drawn, RATE).ok_or("no curve")?;
+        assert!(
+            (faster.gate_off() - 1.0).abs() < 1e-3,
+            "{}",
+            faster.gate_off()
         );
         Ok(())
     }
@@ -279,7 +346,7 @@ mod tests {
     #[test]
     fn test_note_curve_ignores_values_that_cannot_change_the_note() -> TestResult {
         let curve = |changes: &[(&str, f32)]| -> Result<NoteCurve, Box<dyn std::error::Error>> {
-            Ok(note_curve(&values_with(changes)?, RATE).ok_or("no curve")?)
+            Ok(note_curve(&values_with(changes)?, &BTreeMap::new(), RATE).ok_or("no curve")?)
         };
         let base = curve(&[])?;
         for change in [
@@ -293,15 +360,16 @@ mod tests {
         assert_ne!(curve(&[("op 1 ratio", 2.0)])?, base);
         let mut wrong = values_with(&[])?;
         wrong.push(0.0);
-        assert!(note_curve(&wrong, RATE).is_none());
+        assert!(note_curve(&wrong, &BTreeMap::new(), RATE).is_none());
         Ok(())
     }
 
     #[test]
     fn test_render_is_deterministic_and_the_default_patch_sounds() -> TestResult {
         let values = values_with(&[])?;
-        let a = render_note(&values, RATE, 24_000, 48_000);
-        assert_eq!(a, render_note(&values, RATE, 24_000, 48_000));
+        let none = BTreeMap::new();
+        let a = render_note((&values, &none), RATE, 24_000, 48_000);
+        assert_eq!(a, render_note((&values, &none), RATE, 24_000, 48_000));
         let peak = a.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.1 && peak < 1.0, "{peak}");
         Ok(())

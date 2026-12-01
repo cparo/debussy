@@ -79,8 +79,9 @@ struct Playhead {
 
 impl Sound for Playhead {
     type Start = ZoneStart;
+    type Context = ();
 
-    fn start(&mut self, _note: u8, _velocity: f32, start: ZoneStart) {
+    fn start(&mut self, _note: u8, _velocity: f32, start: ZoneStart, _context: &()) {
         self.zone = start.zone;
         self.gated = start.gated;
         self.choke = start.choke;
@@ -88,9 +89,9 @@ impl Sound for Playhead {
         self.position = 0.0;
     }
 
-    fn release(&mut self) {}
+    fn release(&mut self, _context: &()) {}
 
-    fn reset(&mut self) {
+    fn reset(&mut self, _context: &()) {
         self.position = 0.0;
     }
 
@@ -245,7 +246,7 @@ impl Node for Sampler {
 
     fn reset(&mut self) {
         if let Some(running) = self.running.as_mut() {
-            running.pool.reset();
+            running.pool.reset(&());
             running.bend = 0.0;
             let tune = self.parameters.tune.get();
             running.ramps.pitch.set_target_over(tune, 1);
@@ -289,13 +290,13 @@ impl Node for Sampler {
                         let amount = running.ramps.amp_velocity.target();
                         running
                             .pool
-                            .note_on(note, velocity, limit, amount, true, start);
+                            .note_on(note, velocity, limit, amount, true, (start, &()));
                     }
                     Kind::NoteOn { note, .. } | Kind::NoteOff { note, .. } => {
-                        running.pool.note_off(note);
+                        running.pool.note_off(note, &());
                     }
                     Kind::ControlChange { controller, value } if controller == SUSTAIN_PEDAL => {
-                        running.pool.set_pedal(value >= 64);
+                        running.pool.set_pedal(value >= 64, &());
                     }
                     Kind::PitchBend { value } => {
                         running.bend =
@@ -316,7 +317,7 @@ impl Node for Sampler {
                     continue;
                 }
                 let Some(zone) = self.zones.get(voice.sound.zone) else {
-                    voice.reset();
+                    voice.reset(&());
                     continue;
                 };
                 let head = &mut voice.sound;
@@ -333,10 +334,10 @@ impl Node for Sampler {
                 };
                 let amp = voice.amp.next_value();
                 if ended && voice.pending.is_none() {
-                    voice.reset();
+                    voice.reset(&());
                     continue;
                 }
-                let share = running.pool.step_fade(i, amount);
+                let share = running.pool.step_fade(i, amount, &());
                 l += sl * amp * share;
                 rr += sr * amp * share;
             }

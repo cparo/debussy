@@ -3,19 +3,22 @@
 //!
 //! Each voice runs six sine operators connected by one of 32 algorithms: modulators move their
 //! targets' phase, one operator feeds back, and the carriers are summed. Every operator has a
-//! rate/level envelope in dB, keyboard level and rate scaling, and velocity and LFO
-//! sensitivities; a pitch envelope and the shared LFO move every operator's pitch. Voices are
+//! drawn envelope in dB, drawn keyboard level and rate curves (ADR-0182), and velocity and LFO
+//! sensitivities; a drawn pitch envelope and the shared LFO move every operator's pitch. Voices are
 //! summed to mono and written to both output channels.
+
+use std::sync::Arc;
 
 use audio_buffers::Layout;
 use dsp::{db_to_gain, note_to_hz};
 use midi::Kind;
-use modulation::{Lfo, RateLevel};
-use signal_graph::{Inputs, Node, Outputs, Parameter, Port, Ramp};
+use modulation::{CurvePlayer, Lfo};
+use signal_graph::{Inputs, Node, NodeData, Outputs, Parameter, Port, Ramp};
 
+use crate::curves::BakedCurves;
 use crate::error::Error;
 use crate::synth::choice;
-use crate::voices::{Pool, SUSTAIN_PEDAL, Sound, Voice};
+use crate::voices::{GATE, Pool, SUSTAIN_PEDAL, Sound, Voice};
 
 mod algorithms;
 mod note;
@@ -23,10 +26,19 @@ mod operator;
 mod parameters;
 
 use algorithms::{ALGORITHMS, Algorithm, OPERATORS};
-use operator::{FEEDBACK_CYCLES, KeyScaling, MODULATION_CYCLES, Operator, rate_scale};
+use operator::{FEEDBACK_CYCLES, MODULATION_CYCLES, Operator};
 use parameters::{Parameters, SILENT_DB};
 
 pub(crate) use note::{note_curve, render_note};
+pub(crate) use parameters::curve_specs;
+
+/// Where the FM synth's curves are in [`BakedCurves`], in the order [`curve_specs`] declares
+/// them: the pitch envelope, then operator *i*'s envelope at `OP_ENV + i`; operator *i*'s
+/// keyboard level curve at `KEY_LEVEL + i` and its rate curve at `KEY_RATE + i`.
+const PITCH_ENV: usize = 0;
+const OP_ENV: usize = 1;
+const KEY_LEVEL: usize = 0;
+const KEY_RATE: usize = OPERATORS;
 
 /// The most voices an FM synth plays at once; the `voices` parameter limits it further.
 const VOICES: usize = 16;
@@ -36,10 +48,6 @@ const LFO_PITCH_SEMITONES: f32 = 12.0;
 const BEND_CENTRE: f32 = 8192.0;
 /// The LFO's random seed, fixed so a render repeats.
 const LFO_SEED: u64 = 0xF3_5EED;
-/// The pool's amplitude envelope, which only gates the voice: attack, decay and release in
-/// seconds and sustain. The operators' envelopes shape the sound; a voice stays busy while a
-/// carrier's envelope still sounds.
-const GATE: [f32; 4] = [0.001, 0.001, 1.0, 0.003];
 
 /// What stays fixed for a block: the rate and the stepped and per-note settings.
 #[derive(Debug, Clone, Copy)]
@@ -51,12 +59,6 @@ struct Block {
     transpose: f32,
     /// The LFO delay, in samples.
     delay: f32,
-    times: [[f32; 4]; OPERATORS],
-    levels: [[f32; 4]; OPERATORS],
-    pitch_times: [f32; 4],
-    pitch_levels: [f32; 4],
-    scaling: [KeyScaling; OPERATORS],
-    rate_scaling: [f32; OPERATORS],
 }
 
 impl Block {
@@ -69,12 +71,6 @@ impl Block {
             fixed: ops.each_ref().map(|op| op.is_fixed()),
             transpose: p.transpose.get().round(),
             delay: p.lfo_delay.get() * sample_rate,
-            times: ops.each_ref().map(|op| op.envelope.times()),
-            levels: ops.each_ref().map(|op| op.envelope.levels()),
-            pitch_times: p.pitch_envelope.times(),
-            pitch_levels: p.pitch_envelope.levels(),
-            scaling: ops.each_ref().map(|op| op.key_scaling()),
-            rate_scaling: ops.each_ref().map(|op| op.rate_scaling.get()),
         }
     }
 
@@ -188,16 +184,14 @@ fn lfo_fade(age: u32, delay: f32) -> f32 {
 #[derive(Debug, Clone)]
 struct Tone {
     ops: [Operator; OPERATORS],
-    envelopes: [RateLevel; OPERATORS],
-    pitch: RateLevel,
+    envelopes: [CurvePlayer; OPERATORS],
+    pitch: CurvePlayer,
     /// The feedback operator's last two outputs, newest first.
     feedback: [f32; 2],
     /// Whether a note has started since the last reset.
     active: bool,
     /// The algorithm's carriers, a mask as in [`Algorithm::carriers`].
     carriers: u8,
-    scaling: [KeyScaling; OPERATORS],
-    rate_scaling: [f32; OPERATORS],
     /// Per operator: the keyboard level offset for the note, in dB.
     key_level: [f32; OPERATORS],
     /// Samples since the note started.
@@ -209,12 +203,10 @@ impl Tone {
         Tone {
             ops: Default::default(),
             envelopes: Default::default(),
-            pitch: RateLevel::new(),
+            pitch: CurvePlayer::new(),
             feedback: [0.0; 2],
             active: false,
             carriers: 0,
-            scaling: [KeyScaling::default(); OPERATORS],
-            rate_scaling: [0.0; OPERATORS],
             key_level: [0.0; OPERATORS],
             age: 0,
         }
@@ -225,12 +217,13 @@ impl Tone {
         Pool::new(count, sample_rate, Tone::new)
     }
 
-    /// Sets the keyboard level offsets and envelope rate scales for `note`.
-    fn scale_to(&mut self, note: u8) {
+    /// Sets the keyboard level offsets and envelope rate scales for `note` from `curves`.
+    fn scale_to(&mut self, note: u8, curves: &BakedCurves) {
         let note = f32::from(note);
         for i in 0..OPERATORS {
-            self.key_level[i] = self.scaling[i].level(note);
-            self.envelopes[i].set_rate_scale(rate_scale(note, self.rate_scaling[i]));
+            self.key_level[i] = curves.keys[KEY_LEVEL + i].value_at(note);
+            let rate = curves.keys[KEY_RATE + i].value_at(note).exp2();
+            self.envelopes[i].set_rate_scale(rate);
         }
     }
 
@@ -243,38 +236,39 @@ impl Tone {
 impl Sound for Tone {
     /// Whether the operators' phases restart at the note (`osc key sync`).
     type Start = bool;
+    type Context = BakedCurves;
 
-    fn start(&mut self, note: u8, _velocity: f32, sync: bool) {
-        self.scale_to(note);
+    fn start(&mut self, note: u8, _velocity: f32, sync: bool, c: &BakedCurves) {
+        self.scale_to(note, c);
         if sync {
             for op in &mut self.ops {
                 op.reset();
             }
             self.feedback = [0.0; 2];
         }
-        for env in &mut self.envelopes {
-            env.gate_on();
+        for (i, env) in self.envelopes.iter_mut().enumerate() {
+            env.gate_on(&c.envelopes[OP_ENV + i]);
         }
-        self.pitch.gate_on();
+        self.pitch.gate_on(&c.envelopes[PITCH_ENV]);
         self.active = true;
         self.age = 0;
     }
 
-    fn release(&mut self) {
-        for env in &mut self.envelopes {
-            env.gate_off();
+    fn release(&mut self, c: &BakedCurves) {
+        for (i, env) in self.envelopes.iter_mut().enumerate() {
+            env.gate_off(&c.envelopes[OP_ENV + i]);
         }
-        self.pitch.gate_off();
+        self.pitch.gate_off(&c.envelopes[PITCH_ENV]);
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, c: &BakedCurves) {
         for op in &mut self.ops {
             op.reset();
         }
-        for env in &mut self.envelopes {
-            env.reset();
+        for (i, env) in self.envelopes.iter_mut().enumerate() {
+            env.reset(&c.envelopes[OP_ENV + i]);
         }
-        self.pitch.reset();
+        self.pitch.reset(&c.envelopes[PITCH_ENV]);
         self.feedback = [0.0; 2];
         self.active = false;
     }
@@ -300,35 +294,27 @@ impl Sound for Tone {
     }
 }
 
-/// Sets `voice`'s gate and envelopes from the block's settings. An envelope at rest moves to its
-/// level 4 as set, so a new note starts from there.
-fn configure(voice: &mut Voice<Tone>, block: &Block) {
+/// Sets `voice`'s gate, envelope rates and keyboard scaling from the block's settings and
+/// `curves`. An envelope at rest rests at its curve's end, so a new note starts from there.
+fn configure(voice: &mut Voice<Tone>, block: &Block, curves: &BakedCurves) {
     let rate = block.sample_rate;
     voice.amp.set(GATE[0], GATE[1], GATE[2], GATE[3], rate);
     let tone = &mut voice.sound;
     tone.carriers = block.algorithm.carriers;
-    for (i, env) in tone.envelopes.iter_mut().enumerate() {
-        env.set(block.times[i], block.levels[i], rate);
-        if env.is_idle() {
-            env.reset();
-        }
+    for env in &mut tone.envelopes {
+        env.set_sample_rate(rate);
     }
-    tone.pitch.set(block.pitch_times, block.pitch_levels, rate);
-    if tone.pitch.is_idle() {
-        tone.pitch.reset();
-    }
-    tone.scaling = block.scaling;
-    tone.rate_scaling = block.rate_scaling;
-    tone.scale_to(voice.note);
+    tone.pitch.set_sample_rate(rate);
+    tone.scale_to(voice.note, curves);
 }
 
-/// The next sample of `voice`.
-fn render(voice: &mut Voice<Tone>, f: &Frame) -> f32 {
+/// The next sample of `voice`, with its envelopes read from `curves`.
+fn render(voice: &mut Voice<Tone>, f: &Frame, curves: &BakedCurves) -> f32 {
     let velocity = voice.velocity;
     let tone = &mut voice.sound;
     tone.age = tone.age.saturating_add(1);
     let fade = lfo_fade(tone.age, f.delay);
-    let pitch = tone.pitch.next_value();
+    let pitch = tone.pitch.next_value(&curves.envelopes[PITCH_ENV]);
     let note_hz = note_to_hz(f32::from(voice.note) + f.pitch + pitch + f.lfo_pitch * fade);
     let tremolo = f.tremolo * fade;
     let rate = f64::from(f.sample_rate);
@@ -345,7 +331,8 @@ fn render(voice: &mut Voice<Tone>, f: &Frame) -> f32 {
         if i == a.feedback.1 {
             modulation += f.feedback * (tone.feedback[0] + tone.feedback[1]);
         }
-        let db = (tone.envelopes[i].next_value() + f.level[i] + tone.key_level[i]).min(0.0);
+        let env = tone.envelopes[i].next_value(&curves.envelopes[OP_ENV + i]);
+        let db = (env + f.level[i] + tone.key_level[i]).min(0.0);
         let amplitude = if db <= SILENT_DB {
             0.0
         } else {
@@ -462,6 +449,8 @@ struct Running {
 /// for its signal flow and parameters.
 pub struct Fm {
     parameters: Parameters,
+    /// The envelopes and keyboard curves, baked; replaced whole by [`Node::set_data`].
+    curves: Arc<BakedCurves>,
     running: Option<Running>,
 }
 
@@ -475,6 +464,7 @@ impl Fm {
     pub fn new() -> Result<Self, Error> {
         Ok(Fm {
             parameters: Parameters::new()?,
+            curves: Arc::new(BakedCurves::defaults(&curve_specs())),
             running: None,
         })
     }
@@ -501,8 +491,8 @@ impl Node for Fm {
         let mut pool = Tone::pool(VOICES, rate);
         let block = Block::new(&self.parameters, rate);
         for voice in pool.voices.iter_mut() {
-            configure(voice, &block);
-            voice.reset();
+            configure(voice, &block, &self.curves);
+            voice.reset(&self.curves);
         }
         self.running = Some(Running {
             sample_rate: rate,
@@ -513,9 +503,19 @@ impl Node for Fm {
         });
     }
 
+    fn set_data(&mut self, data: NodeData) -> Option<NodeData> {
+        match data.downcast::<BakedCurves>() {
+            Ok(curves) if curves.fits(1 + OPERATORS, 2 * OPERATORS) => {
+                Some(std::mem::replace(&mut self.curves, curves) as NodeData)
+            }
+            Ok(curves) => Some(curves as NodeData),
+            Err(data) => Some(data),
+        }
+    }
+
     fn reset(&mut self) {
         if let Some(running) = self.running.as_mut() {
-            running.pool.reset();
+            running.pool.reset(&self.curves);
             running.lfo.reset(0.0);
             running.bend = 0.0;
             running.ramps.bend.set_target_over(0.0, 1);
@@ -525,6 +525,7 @@ impl Node for Fm {
 
     fn process(&mut self, inputs: &Inputs<'_>, outputs: &mut Outputs<'_>) {
         let p = &self.parameters;
+        let curves: &BakedCurves = &self.curves;
         let Some(running) = self.running.as_mut() else {
             if let Some((left, right)) = outputs.stereo_mut(0) {
                 left.fill(0.0);
@@ -539,7 +540,7 @@ impl Node for Fm {
         running.ramps.read(p);
         let block = Block::new(p, running.sample_rate);
         for voice in running.pool.voices.iter_mut() {
-            configure(voice, &block);
+            configure(voice, &block, curves);
         }
         configure_lfo(&mut running.lfo, p);
         let bend_range = p.bend_range.get();
@@ -556,16 +557,16 @@ impl Node for Fm {
                         let velocity = f32::from(velocity) / 127.0;
                         running
                             .pool
-                            .note_on(note, velocity, limit, 0.0, false, osc_sync);
+                            .note_on(note, velocity, limit, 0.0, false, (osc_sync, curves));
                         if lfo_sync {
                             running.lfo.reset(0.0);
                         }
                     }
                     Kind::NoteOn { note, .. } | Kind::NoteOff { note, .. } => {
-                        running.pool.note_off(note);
+                        running.pool.note_off(note, curves);
                     }
                     Kind::ControlChange { controller, value } if controller == SUSTAIN_PEDAL => {
-                        running.pool.set_pedal(value >= 64);
+                        running.pool.set_pedal(value >= 64, curves);
                     }
                     Kind::PitchBend { value } => {
                         running.bend =
@@ -583,8 +584,8 @@ impl Node for Fm {
                 if running.pool.voices[i].is_free() {
                     continue;
                 }
-                let sample = render(&mut running.pool.voices[i], &frame);
-                sum += sample * running.pool.step_fade(i, 0.0);
+                let sample = render(&mut running.pool.voices[i], &frame, curves);
+                sum += sample * running.pool.step_fade(i, 0.0, curves);
             }
             let out = sum * gain;
             left[n] = out;

@@ -62,8 +62,9 @@ pub use midi::{Control, Note, Sequence};
 pub use notation::{Accidental, Key, Letter, Mode, Notation};
 pub use range::{Excerpt, Lane, Range};
 pub use routing::{
-    Connection, ConnectionId, Endpoint, JoinSpec, MAX_BOARD_COORDINATE, MAX_PORT_BYTES,
-    MAX_WIRE_POINTS, Node, NodeId, NodeKind, Position, Side, WireHandle, WirePoint, WireShape,
+    Connection, ConnectionId, Endpoint, InstrumentCurve, JoinSpec, MAX_BOARD_COORDINATE,
+    MAX_PORT_BYTES, MAX_WIRE_POINTS, Node, NodeId, NodeKind, Position, Side, WireHandle, WirePoint,
+    WireShape, check_curves,
 };
 pub use session::{Destination, Session};
 pub use state::{Clip, CurveLane, State, Track};

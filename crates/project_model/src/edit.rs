@@ -4,13 +4,15 @@
 //! Applying an edit either changes the state and returns the edit that reverses it exactly, or
 //! refuses with an error and leaves the state unchanged.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use audio_buffers::Layout;
 
 use crate::error::Error;
 use crate::notation::Notation;
-use crate::routing::{self, Connection, ConnectionId, Endpoint, Node, NodeId, NodeKind};
+use crate::routing::{
+    self, Connection, ConnectionId, Endpoint, InstrumentCurve, Node, NodeId, NodeKind,
+};
 use crate::state::{Clip, CurveLane, State, Track};
 use crate::tempo::Tempo;
 use crate::types::{ClipId, CurveId, TrackId, TrackKind};
@@ -94,6 +96,16 @@ pub enum Edit {
         node: NodeId,
         /// Its new zones, first match first.
         zones: Vec<SampleZone>,
+    },
+    /// Draws one of an instrument's curves, or with `None` returns it to its default
+    /// (`docs/architecture/instruments.md` "Curve envelopes").
+    SetInstrumentCurve {
+        /// The instrument node.
+        node: NodeId,
+        /// The curve's name, as the instrument kind declares it.
+        name: String,
+        /// The curve.
+        curve: Option<InstrumentCurve>,
     },
     /// Sets a mixer's number of channels. Channels are added at the end; fewer channels, as when
     /// undoing an addition, are refused while a removed channel is connected. Parameter values
@@ -332,6 +344,25 @@ impl Edit {
                 check_zones(kind, &zones)?;
                 let old = std::mem::replace(current, zones);
                 Ok(Edit::SetZones { node, zones: old })
+            }
+            Edit::SetInstrumentCurve { node, name, curve } => {
+                let index = node_index(state, node)?;
+                let NodeKind::Instrument { kind, curves, .. } = &mut state.nodes[index].kind else {
+                    return Err(Error::WrongNodeKind(node));
+                };
+                if let Some(curve) = &curve {
+                    let one = BTreeMap::from([(name.clone(), curve.clone())]);
+                    routing::check_curves(kind, &one)?;
+                }
+                let old = match curve {
+                    Some(curve) => curves.insert(name.clone(), curve),
+                    None => curves.remove(&name),
+                };
+                Ok(Edit::SetInstrumentCurve {
+                    node,
+                    name,
+                    curve: old,
+                })
             }
             Edit::SetMixerChannels { node, channels } => {
                 routing::check_channels(channels)?;

@@ -131,6 +131,8 @@ fn colour(db: f32, audio: Color) -> Option<Color> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::effect_display::values_with;
     use crate::plot::probe::pixel;
@@ -142,7 +144,7 @@ mod tests {
     /// logical pixels at scale 1, with the canvas's halves.
     fn draw(changes: &[(&str, f32)], rate: u32) -> Option<(NoteCurve, Pixels, [Plot; 2])> {
         let values = values_with("synth", changes)?;
-        let curve = instruments::note_curve("synth", &values, rate)?;
+        let curve = instruments::note_curve("synth", &values, &BTreeMap::new(), rate)?;
         let context = DisplayContext {
             tone: Tone::Dark,
             width: 600,
@@ -157,7 +159,8 @@ mod tests {
     #[test]
     fn test_render_returns_pixels_of_the_requested_size() -> TestResult {
         let values = values_with("synth", &[]).ok_or("no synth")?;
-        let curve = instruments::note_curve("synth", &values, 48_000).ok_or("no curve")?;
+        let curve = instruments::note_curve("synth", &values, &BTreeMap::new(), 48_000)
+            .ok_or("no curve")?;
         let note = curve.render();
         for (width, height, logical) in [(600, 160, 160), (1_200, 320, 160), (301, 240, 160)] {
             let context = DisplayContext {

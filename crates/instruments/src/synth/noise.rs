@@ -1,22 +1,26 @@
 //! The synth's noise chain (`docs/architecture/instruments.md` "Subtractive Synth", ADR-0174): per
 //! voice, white, pink or brown noise through a bell filter that tracks the note, then an
 //! amplitude envelope of its own, summed with the oscillator chain. A filter envelope and an LFO
-//! of its own move the bell.
+//! of its own move the bell. Both envelopes are drawn curves (ADR-0182).
 
 use dsp::{Brown, Noise, Pink, Svf, SvfCoefficients, note_to_hz};
-use modulation::{Adsr, Lfo};
+use modulation::{CurvePlayer, Lfo};
 use signal_graph::{Parameter, ParameterInfo, Scale};
 
-use super::{CUTOFF_RANGE, LFO_CUTOFF_OCTAVES, LFO_SHAPES, choice, names};
+use super::{
+    CUTOFF_RANGE, LFO_CUTOFF_OCTAVES, LFO_SHAPES, NOISE_AMP_ENV, NOISE_FILTER_ENV, amp_gain,
+    amp_sounds, choice, names,
+};
+use crate::curves::BakedCurves;
 use crate::error::Error;
-use crate::voices::{EnvelopeParameters, peak};
+use crate::voices::peak;
 
 /// The first voice's noise seed; voice *i* uses `NOISE_SEED + i`, fixed so a render repeats.
 pub(super) const NOISE_SEED: u64 = 0x0015_E5ED_0000;
 /// The noise LFO's random seed, fixed so a render repeats.
 pub(super) const NOISE_LFO_SEED: u64 = 0x5EED_5718;
 /// The dialog row the noise chain's groups are drawn in, under the oscillator chain's.
-const ROW: u32 = 1;
+pub(super) const ROW: u32 = 1;
 /// The caption that starts the noise row, pointing up to the oscillator chain and along the
 /// noise chain.
 const ROW_CAPTION: &str = "^ DCO Chain\nNoise Chain >";
@@ -59,8 +63,6 @@ pub(super) struct NoiseParameters {
     pub gain: Parameter,
     pub q: Parameter,
     pub env_amount: Parameter,
-    pub filter_env: EnvelopeParameters,
-    pub amp_env: EnvelopeParameters,
     pub amp_velocity: Parameter,
     pub lfo_rate: Parameter,
     pub lfo_shape: Parameter,
@@ -98,18 +100,6 @@ impl NoiseParameters {
             env_amount: Parameter::new(
                 filter("noise filter envelope amount", -5.0, 5.0, 0.0).with_unit("oct"),
             )?,
-            filter_env: EnvelopeParameters::in_row(
-                "noise filter",
-                "noise filter envelope",
-                [0.005, 0.3, 0.3, 0.3],
-                ROW,
-            )?,
-            amp_env: EnvelopeParameters::in_row(
-                "noise amp",
-                "noise amp envelope",
-                [0.005, 0.2, 0.8, 0.25],
-                ROW,
-            )?,
             amp_velocity: Parameter::new(
                 ParameterInfo::new("noise amp velocity", 0.0, 1.0, 0.7)
                     .with_group("noise amp envelope")
@@ -133,24 +123,19 @@ impl NoiseParameters {
 
     /// Every parameter, in declaration order.
     pub fn all(&self) -> Vec<&Parameter> {
-        let mut all = vec![
+        vec![
             &self.kind,
             &self.level,
             &self.octave,
             &self.gain,
             &self.q,
             &self.env_amount,
-        ];
-        all.extend(self.filter_env.all());
-        all.extend(self.amp_env.all());
-        all.extend([
             &self.amp_velocity,
             &self.lfo_rate,
             &self.lfo_shape,
             &self.lfo_destination,
             &self.lfo_depth,
-        ]);
-        all
+        ]
     }
 
     /// The colour the `noise type` parameter names.
@@ -243,8 +228,10 @@ pub(super) struct NoiseVoice {
     pink: Pink,
     brown: Brown,
     bell: Svf,
-    pub filter_env: Adsr,
-    pub amp: Adsr,
+    pub filter_env: CurvePlayer,
+    /// The amplitude envelope, in dB, and the gain it peaks at for the note's velocity.
+    pub amp: CurvePlayer,
+    peak: f32,
     /// Whether the noise level is above 0 this block; while it is not, the chain is silent and
     /// does not keep its voice busy.
     pub on: bool,
@@ -258,8 +245,9 @@ impl NoiseVoice {
             pink: Pink::new(seed, sample_rate),
             brown: Brown::new(seed, sample_rate),
             bell: Svf::new(),
-            filter_env: Adsr::new(),
-            amp: Adsr::new(),
+            filter_env: CurvePlayer::new(),
+            amp: CurvePlayer::new(),
+            peak: 1.0,
             on: false,
         }
     }
@@ -274,39 +262,56 @@ impl NoiseVoice {
         }
     }
 
-    /// Gates both envelopes on; the amplitude envelope peaks for `velocity` with `amount` of
-    /// sensitivity.
-    pub fn start(&mut self, velocity: f32, amount: f32) {
-        self.filter_env.gate_on(1.0);
-        self.amp.gate_on(peak(velocity, amount));
+    /// Gates both envelopes on, from `curves`; the amplitude envelope peaks for `velocity` with
+    /// `amount` of sensitivity.
+    pub fn start(&mut self, velocity: f32, amount: f32, curves: &BakedCurves) {
+        let env = &curves.envelopes;
+        self.peak = peak(velocity, amount);
+        self.filter_env.gate_on(&env[NOISE_FILTER_ENV]);
+        self.amp.gate_on(&env[NOISE_AMP_ENV]);
     }
 
-    pub fn release(&mut self) {
-        self.filter_env.gate_off();
-        self.amp.gate_off();
+    pub fn release(&mut self, curves: &BakedCurves) {
+        let env = &curves.envelopes;
+        self.filter_env.gate_off(&env[NOISE_FILTER_ENV]);
+        self.amp.gate_off(&env[NOISE_AMP_ENV]);
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, curves: &BakedCurves) {
+        let env = &curves.envelopes;
         self.bell.reset();
-        self.filter_env.reset();
-        self.amp.reset();
+        self.filter_env.reset(&env[NOISE_FILTER_ENV]);
+        self.amp.reset(&env[NOISE_AMP_ENV]);
     }
 
     /// Whether the chain is on and its envelope still sounds.
     pub fn sounding(&self) -> bool {
-        self.on && !self.amp.is_idle()
+        self.on && amp_sounds(&self.amp)
     }
 
-    /// The amplitude envelope's level while the chain is on, else 0.
+    /// The amplitude envelope's gain while the chain is on and sounding, else 0.
     pub fn level(&self) -> f32 {
-        if self.on { self.amp.level() } else { 0.0 }
+        if self.sounding() {
+            amp_gain(self.amp.level(), self.peak)
+        } else {
+            0.0
+        }
     }
 
-    /// The next sample for a note at `pitch` semitones (note and bend). The envelopes advance
-    /// whether or not the chain is on; while it is off the result is 0 and nothing else runs.
-    pub fn render(&mut self, pitch: f32, f: &NoiseFrame, sample_rate: f32, max: f32) -> f32 {
-        let env = self.filter_env.next_value();
-        let amp = self.amp.next_value();
+    /// The next sample for a note at `pitch` semitones (note and bend), at `sample_rate` with
+    /// the bell's centre at most `max`, with the envelopes read from `curves`. The envelopes
+    /// advance whether or not the chain is on; while it is off the result is 0 and nothing else
+    /// runs.
+    pub fn render(
+        &mut self,
+        pitch: f32,
+        f: &NoiseFrame,
+        (sample_rate, max): (f32, f32),
+        curves: &BakedCurves,
+    ) -> f32 {
+        let envelopes = &curves.envelopes;
+        let env = self.filter_env.next_value(&envelopes[NOISE_FILTER_ENV]);
+        let amp = amp_gain(self.amp.next_value(&envelopes[NOISE_AMP_ENV]), self.peak);
         if !self.on {
             return 0.0;
         }
@@ -386,10 +391,26 @@ mod tests {
 
     #[test]
     fn test_off_chain_is_silent_and_never_sounding() {
+        let curves = BakedCurves::defaults(&super::super::curve_specs());
         let mut voice = NoiseVoice::new(NOISE_SEED, 48_000);
-        voice.amp.set(0.0, 0.0, 1.0, 0.1, 48_000.0);
-        voice.start(1.0, 0.0);
-        let f = NoiseFrame::new(
+        voice.start(1.0, 0.0, &curves);
+        for _ in 0..240 {
+            voice.render(69.0, &frame(), (48_000.0, 20_000.0), &curves);
+        }
+        let f = frame();
+        let at = (48_000.0, 20_000.0);
+        assert_eq!(voice.render(69.0, &f, at, &curves), 0.0);
+        assert!(!voice.sounding());
+        assert_eq!(voice.level(), 0.0);
+        voice.on = true;
+        assert!(voice.sounding());
+        assert!(voice.level() > 0.0);
+        assert_ne!(voice.render(69.0, &f, at, &curves), 0.0);
+    }
+
+    /// White noise at full level with no LFO.
+    fn frame() -> NoiseFrame {
+        NoiseFrame::new(
             Colour::White,
             NoiseDestination::Amplitude,
             1.0,
@@ -399,13 +420,6 @@ mod tests {
             0.0,
             0.0,
             0.0,
-        );
-        assert_eq!(voice.render(69.0, &f, 48_000.0, 20_000.0), 0.0);
-        assert!(!voice.sounding());
-        assert_eq!(voice.level(), 0.0);
-        voice.on = true;
-        assert!(voice.sounding());
-        assert!(voice.level() > 0.0);
-        assert_ne!(voice.render(69.0, &f, 48_000.0, 20_000.0), 0.0);
+        )
     }
 }

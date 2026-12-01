@@ -404,6 +404,7 @@ mod tests {
             kind: "from-the-future".to_owned(),
             parameters: BTreeMap::new(),
             zones: Vec::new(),
+            curves: Default::default(),
         })?;
         session.move_node(
             synth,

@@ -2,16 +2,18 @@
 //! ADR-0172): one note rendered offline by the voice code [`Synth`](super::Synth) plays with, on
 //! state of its own, so it never touches a running synth.
 
+use std::collections::BTreeMap;
+
 use dsp::{MinBlep, OnePoleCoefficients, db_to_gain};
 use modulation::Lfo;
 use signal_graph::Parameter;
 
 use super::{
-    Block, DC_BLOCK_HZ, LFO_SEED, NOISE_LFO_SEED, Parameters, Tone, Values, configure,
-    configure_lfo, render,
+    AMP_ENV, Block, DC_BLOCK_HZ, FILTER_ENV, LFO_SEED, NOISE_AMP_ENV, NOISE_FILTER_ENV,
+    NOISE_LFO_SEED, Parameters, Tone, Values, configure, configure_lfo, curve_specs, render,
 };
+use crate::curves::{BakedCurves, InstrumentCurve};
 use crate::note_curve::{Envelopes, NOTE, NoteCurve, Source};
-use crate::voices::EnvelopeParameters;
 
 /// A fresh set of parameters at `values` (in declaration order, clamped and rounded as a
 /// running synth's are); `None` for values of the wrong length.
@@ -34,11 +36,15 @@ fn to_default<'a>(parameters: impl IntoIterator<Item = &'a Parameter>) {
     }
 }
 
-/// The note curve of a synth whose parameters stand at `values` (in declaration order), at
-/// `sample_rate`; `None` for values of the wrong length. The values that cannot change a lone
-/// note at full velocity and no bend are set to their defaults, so changing one leaves the
-/// curve equal.
-pub(crate) fn note_curve(values: &[f32], sample_rate: u32) -> Option<NoteCurve> {
+/// The note curve of a synth whose parameters stand at `values` (in declaration order) with
+/// `curves` drawn, at `sample_rate`; `None` for values of the wrong length. The values and
+/// curves that cannot change a lone note at full velocity and no bend are set to their
+/// defaults, so changing one leaves the curve equal.
+pub(crate) fn note_curve(
+    values: &[f32],
+    curves: &BTreeMap<String, InstrumentCurve>,
+    sample_rate: u32,
+) -> Option<NoteCurve> {
     let p = parameters_at(values)?;
     let n = &p.noise;
     to_default([&p.voices, &p.bend_range, &p.amp_velocity, &n.amp_velocity]);
@@ -51,33 +57,42 @@ pub(crate) fn note_curve(values: &[f32], sample_rate: u32) -> Option<NoteCurve> 
     } else if n.lfo_depth.get() == 0.0 {
         to_default([&n.lfo_rate, &n.lfo_shape, &n.lfo_destination]);
     }
-    let settle = |env: &EnvelopeParameters| env.attack.get() + env.decay.get();
-    let mut envelopes = Envelopes {
-        settle: settle(&p.amp_env).max(settle(&p.filter_env)),
-        release: p.amp_env.release.get(),
-    };
+    let specs = curve_specs();
+    let mut used: Vec<usize> = vec![FILTER_ENV, AMP_ENV];
     if noise_on {
-        envelopes.settle = envelopes
-            .settle
-            .max(settle(&n.amp_env))
-            .max(settle(&n.filter_env));
-        envelopes.release = envelopes.release.max(n.amp_env.release.get());
+        used.extend([NOISE_FILTER_ENV, NOISE_AMP_ENV]);
     }
+    let picked = |i: usize| specs[i].pick(curves);
+    // At most minutes, well inside `f32`.
+    #[allow(clippy::cast_possible_truncation)]
+    let envelopes = Envelopes {
+        settle: used.iter().map(|&i| picked(i).settle()).fold(0.0, f64::max) as f32,
+        release: used
+            .iter()
+            .filter(|&&i| i == AMP_ENV || i == NOISE_AMP_ENV)
+            .map(|&i| picked(i).release())
+            .fold(0.0, f64::max) as f32,
+    };
+    let kept = used
+        .iter()
+        .filter_map(|&i| curves.get_key_value(&specs[i].name))
+        .map(|(name, curve)| (name.clone(), curve.clone()))
+        .collect();
     let values = p.all().iter().map(Parameter::get).collect();
     Some(NoteCurve::new(
         Source::Synth,
-        values,
+        (values, kept),
         sample_rate,
         envelopes,
     ))
 }
 
-/// `frames` samples of an A4 at velocity 127 from a synth at `values`, at `sample_rate`,
-/// released at frame `gate_off`, after the output gain: what a running synth with the same
-/// values, prepared at the same rate, plays for that note from rest. Silence for values of the
-/// wrong length. Allocates.
+/// `frames` samples of an A4 at velocity 127 from a synth at `values` with `curves` drawn, at
+/// `sample_rate`, released at frame `gate_off`, after the output gain: what a running synth
+/// with the same values and curves, prepared at the same rate, plays for that note from rest.
+/// Silence for values of the wrong length. Allocates.
 pub(crate) fn render_note(
-    values: &[f32],
+    (values, curves): (&[f32], &BTreeMap<String, InstrumentCurve>),
     sample_rate: u32,
     gate_off: usize,
     frames: usize,
@@ -90,9 +105,11 @@ pub(crate) fn render_note(
     // Sample rates are exact in `f32` well past any audio rate.
     #[allow(clippy::cast_precision_loss)]
     let rate = sample_rate as f32;
+    let curves = BakedCurves::bake(&curve_specs(), curves);
     let mut pool = Tone::pool(1, sample_rate);
     for voice in pool.voices.iter_mut() {
         configure(voice, &p, rate, p.noise.level.get() > 0.0);
+        voice.reset(&curves);
     }
     let mut lfo = Lfo::new(sample_rate, LFO_SEED);
     configure_lfo(&mut lfo, &p);
@@ -103,17 +120,24 @@ pub(crate) fn render_note(
     let dc = OnePoleCoefficients::high_pass(DC_BLOCK_HZ, rate);
     let (gain, amp_velocity) = (db_to_gain(p.gain.get()), p.amp_velocity.get());
     let noise_velocity = p.noise.amp_velocity.get();
-    pool.note_on(NOTE, 1.0, 1, amp_velocity, false, noise_velocity);
+    pool.note_on(
+        NOTE,
+        1.0,
+        1,
+        0.0,
+        false,
+        ([amp_velocity, noise_velocity], &curves),
+    );
     for (n, out) in out.iter_mut().enumerate() {
         if n == gate_off {
-            pool.note_off(NOTE);
+            pool.note_off(NOTE, &curves);
         }
         let frame = block.frame(&values, lfo.next_value(), noise_lfo.next_value());
         if pool.voices[0].is_free() {
             continue;
         }
-        let sample = render(&mut pool.voices[0], &frame, &table, &dc);
-        *out = sample * pool.step_fade(0, amp_velocity) * gain;
+        let sample = render(&mut pool.voices[0], &frame, (&table, &dc), &curves);
+        *out = sample * pool.step_fade(0, 0.0, &curves) * gain;
     }
     out
 }
@@ -123,6 +147,7 @@ mod tests {
     use dsp::Stft;
 
     use super::*;
+    use crate::curves::{amount_adsr, amp_adsr};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -135,7 +160,24 @@ mod tests {
 
     /// The curve of a synth at its defaults with `changes`, at [`RATE`].
     fn curve(changes: &[(&str, f32)]) -> Result<NoteCurve, Box<dyn std::error::Error>> {
-        Ok(note_curve(&values_with(changes)?, RATE).ok_or("no curve")?)
+        drawn(changes, &[])
+    }
+
+    /// The curve of a synth at its defaults with `changes` and the curves `drawn`, at [`RATE`].
+    fn drawn(
+        changes: &[(&str, f32)],
+        drawn: &[(&str, InstrumentCurve)],
+    ) -> Result<NoteCurve, Box<dyn std::error::Error>> {
+        let curves = drawn
+            .iter()
+            .map(|(name, c)| ((*name).to_owned(), c.clone()))
+            .collect();
+        Ok(note_curve(&values_with(changes)?, &curves, RATE).ok_or("no curve")?)
+    }
+
+    /// An amplitude envelope holding at 0 dB, released over `release` seconds.
+    fn full(release: f64) -> InstrumentCurve {
+        amp_adsr(0.005, 0.01, 0.0, release)
     }
 
     fn peak(samples: &[f32]) -> f32 {
@@ -145,34 +187,34 @@ mod tests {
     #[test]
     fn test_note_curve_kind_unknown_or_wrong_length() -> TestResult {
         let mut values = values_with(&[])?;
-        assert!(crate::note_curve("synth", &values, RATE).is_some());
-        assert!(crate::note_curve("sampler", &values, RATE).is_none());
-        assert!(crate::note_curve("no-such-instrument", &values, RATE).is_none());
+        assert!(crate::note_curve("synth", &values, &BTreeMap::new(), RATE).is_some());
+        assert!(crate::note_curve("sampler", &values, &BTreeMap::new(), RATE).is_none());
+        assert!(crate::note_curve("no-such-instrument", &values, &BTreeMap::new(), RATE).is_none());
         values.push(0.0);
-        assert!(crate::note_curve("synth", &values, RATE).is_none());
+        assert!(crate::note_curve("synth", &values, &BTreeMap::new(), RATE).is_none());
         values.truncate(values.len() - 2);
-        assert!(crate::note_curve("synth", &values, RATE).is_none());
+        assert!(crate::note_curve("synth", &values, &BTreeMap::new(), RATE).is_none());
         Ok(())
     }
 
     #[test]
     fn test_note_curve_span_follows_the_slower_envelope() -> TestResult {
-        let amp = curve(&[
-            ("amp attack", 1.0),
-            ("amp decay", 0.5),
-            ("amp release", 2.0),
-            ("filter attack", 0.1),
-            ("filter decay", 0.1),
-        ])?;
+        let amp = drawn(
+            &[],
+            &[
+                ("amp envelope", amp_adsr(1.0, 0.5, -6.0, 2.0)),
+                ("filter envelope", amount_adsr(0.1, 0.1, 0.5, 0.1)),
+            ],
+        )?;
         assert!((amp.span() - 3.75).abs() < 1e-5, "{}", amp.span());
         assert!((amp.gate_off() - 1.75).abs() < 1e-5, "{}", amp.gate_off());
-        let filter = curve(&[
-            ("amp attack", 0.01),
-            ("amp decay", 0.01),
-            ("amp release", 0.01),
-            ("filter attack", 2.0),
-            ("filter decay", 1.0),
-        ])?;
+        let filter = drawn(
+            &[],
+            &[
+                ("amp envelope", amp_adsr(0.01, 0.01, -6.0, 0.01)),
+                ("filter envelope", amount_adsr(2.0, 1.0, 0.5, 0.1)),
+            ],
+        )?;
         assert!((filter.span() - 3.26).abs() < 1e-5, "{}", filter.span());
         assert!(filter.gate_off() <= 0.75 * filter.span());
         Ok(())
@@ -198,11 +240,12 @@ mod tests {
         for change in [
             ("noise type", 2.0),
             ("noise filter gain", -12.0),
-            ("noise amp release", 5.0),
             ("noise lfo depth", 1.0),
         ] {
             assert_eq!(curve(&[change])?, base, "{}", change.0);
         }
+        let slow = [("noise amp envelope", full(5.0))];
+        assert_eq!(drawn(&[], &slow)?, base);
         let on = [("noise level", 0.5)];
         assert_ne!(curve(&on)?, base);
         assert_ne!(curve(&[on[0], ("noise type", 2.0)])?, curve(&on)?);
@@ -210,7 +253,7 @@ mod tests {
         assert_eq!(curve(&[on[0], ("noise amp velocity", 0.0)])?, curve(&on)?);
         assert_eq!(curve(&[on[0], ("noise lfo rate", 9.0)])?, curve(&on)?);
         // A longer noise release lengthens the span.
-        let long = curve(&[on[0], ("noise amp release", 2.0)])?;
+        let long = drawn(&on, &[("noise amp envelope", full(2.0))])?;
         assert!(long.span() > curve(&on)?.span() + 1.0);
         Ok(())
     }
@@ -236,13 +279,15 @@ mod tests {
         // One saw, the filter open, full sustain: a full-scale wave, over-shooting at its edges
         // and offset while the DC blocker settles, then scaled by the gain.
         let plain = |gain| {
-            curve(&[
-                ("osc 2 level", 0.0),
-                ("cutoff", 20_000.0),
-                ("envelope amount", 0.0),
-                ("amp sustain", 1.0),
-                ("gain", gain),
-            ])
+            drawn(
+                &[
+                    ("osc 2 level", 0.0),
+                    ("cutoff", 20_000.0),
+                    ("envelope amount", 0.0),
+                    ("gain", gain),
+                ],
+                &[("amp envelope", full(0.25))],
+            )
         };
         let unity = peak(plain(0.0)?.render().samples());
         assert!((0.9..1.5).contains(&unity), "{unity}");
@@ -256,7 +301,7 @@ mod tests {
 
     #[test]
     fn test_render_pitch_is_440_hz() -> TestResult {
-        let note = curve(&[("osc 2 level", 0.0), ("amp sustain", 1.0)])?.render();
+        let note = drawn(&[("osc 2 level", 0.0)], &[("amp envelope", full(0.25))])?.render();
         let mut stft = Stft::new(8192)?;
         let mut magnitudes = vec![0.0; stft.bins()];
         stft.magnitudes(&note.samples()[2_048..2_048 + 8192], &mut magnitudes)?;
@@ -271,7 +316,7 @@ mod tests {
 
     #[test]
     fn test_levels_nan_above_nyquist() -> TestResult {
-        let note = note_curve(&values_with(&[])?, 22_050)
+        let note = note_curve(&values_with(&[])?, &BTreeMap::new(), 22_050)
             .ok_or("no curve")?
             .render();
         assert_eq!(note.sample_rate(), 22_050);
@@ -293,7 +338,7 @@ mod tests {
 
     #[test]
     fn test_note_curve_rate_is_capped() -> TestResult {
-        let curve = note_curve(&values_with(&[])?, 192_000).ok_or("no curve")?;
+        let curve = note_curve(&values_with(&[])?, &BTreeMap::new(), 192_000).ok_or("no curve")?;
         assert_eq!(curve.sample_rate(), crate::NOTE_MAX_RATE);
         Ok(())
     }
@@ -305,12 +350,10 @@ mod tests {
     fn test_render_and_levels_worst_case_time() -> TestResult {
         // The longest span, the 24 dB order and the LFO on, with a display at scale 2's columns
         // and rows.
-        let curve = curve(&[
-            ("amp attack", 10.0),
-            ("amp release", 10.0),
-            ("filter order", 4.0),
-            ("lfo depth", 1.0),
-        ])?;
+        let curve = drawn(
+            &[("filter order", 4.0), ("lfo depth", 1.0)],
+            &[("amp envelope", amp_adsr(10.0, 0.1, -6.0, 10.0))],
+        )?;
         assert_eq!(curve.span(), crate::NOTE_MAX_SPAN);
         let start = std::time::Instant::now();
         let note = curve.render();

@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 
 use audio_engine::{ControlPoint, MidiTrack, NoteSpan, render};
 use engine_bridge::{Bridge, Samples, midi_tracks, render_graph};
-use project_model::{Clip, Control, Endpoint, NodeKind, Note, Sequence, Session, Source, TrackId};
+use project_model::{
+    Clip, Control, Endpoint, InstrumentCurve, NodeKind, Note, Sequence, Session, Source, TrackId,
+};
 use signal_graph::Config;
 
 fn config() -> Config {
@@ -171,6 +173,7 @@ fn test_midi_clip_plays_through_the_synth_offline() -> Result<(), Box<dyn Error>
         kind: "synth".to_owned(),
         parameters: BTreeMap::new(),
         zones: Vec::new(),
+        curves: Default::default(),
     })?;
     session.connect(Endpoint::Track(keys), 0, Endpoint::Node(synth), 0)?;
     session.connect(Endpoint::Node(synth), 0, Endpoint::Output, 0)?;
@@ -201,6 +204,63 @@ fn test_midi_clip_plays_through_the_synth_offline() -> Result<(), Box<dyn Error>
         "the note is silent"
     );
     assert_eq!(left, right);
+    Ok(())
+}
+
+#[test]
+fn test_drawn_curves_reach_the_synth_and_a_curve_edit_keeps_the_node() -> Result<(), Box<dyn Error>>
+{
+    // A one-note clip through a synth whose amplitude envelope is drawn silent.
+    let mut session = Session::new();
+    let keys = session.add_midi_track("keys")?;
+    session.add_clip(
+        keys,
+        Clip::new(sequence(vec![note(200, 400, 60)], Vec::new())?, 0, 1000, 0),
+    )?;
+    let synth = session.add_node(NodeKind::Instrument {
+        kind: "synth".to_owned(),
+        parameters: BTreeMap::new(),
+        zones: Vec::new(),
+        curves: Default::default(),
+    })?;
+    session.connect(Endpoint::Track(keys), 0, Endpoint::Node(synth), 0)?;
+    session.connect(Endpoint::Node(synth), 0, Endpoint::Output, 0)?;
+    let silent = InstrumentCurve::lines(&[(0.0, -96.0)], None);
+    session.set_instrument_curve(synth, "amp envelope", Some(silent.clone()))?;
+    let mut graph = render_graph(session.state(), config(), &mut Samples::none())?;
+    let mut midi = midi_tracks(session.state(), &graph.event_sources);
+    let mut left = Vec::new();
+    render(
+        &mut graph.runner,
+        graph.output,
+        &mut [],
+        &mut midi,
+        0,
+        1000,
+        128,
+        &mut |l, _| {
+            left.extend_from_slice(l);
+            Ok(())
+        },
+    )?;
+    assert!(left.iter().all(|&s| s == 0.0), "a silent envelope sounds");
+
+    // Live, a curve edit is handed to the running node: it is not replaced.
+    let mut session = Session::new();
+    let (mut bridge, _runner) = Bridge::new(session.state(), config(), Samples::none())?;
+    let fm = bridge.edit(&mut session, |s| {
+        s.add_node(NodeKind::Instrument {
+            kind: "fm".to_owned(),
+            parameters: BTreeMap::new(),
+            zones: Vec::new(),
+            curves: Default::default(),
+        })
+    })?;
+    let before = bridge.node(Endpoint::Node(fm)).ok_or("no node")?;
+    bridge.edit(&mut session, |s| {
+        s.set_instrument_curve(fm, "op 1 envelope", Some(silent))
+    })?;
+    assert_eq!(bridge.node(Endpoint::Node(fm)), Some(before));
     Ok(())
 }
 

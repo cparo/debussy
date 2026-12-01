@@ -68,6 +68,7 @@ fn session(file: &str) -> Result<Session, Box<dyn Error>> {
             choke: None,
             tune: 0,
         }],
+        curves: Default::default(),
     })?;
     session.connect(Endpoint::Track(keys), 0, Endpoint::Node(sampler), 0)?;
     session.connect(Endpoint::Node(sampler), 0, Endpoint::Output, 0)?;
