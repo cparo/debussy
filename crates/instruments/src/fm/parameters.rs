@@ -202,10 +202,7 @@ impl OperatorParameters {
                 .with_group(&group)
                 .in_row(row)
         };
-        let mut mode = info("mode", 0.0, 1.0, 0.0).with_scale(Scale::Choice(names(&MODES)));
-        if n == 1 {
-            mode = mode.with_row_caption("Operators");
-        }
+        let mode = info("mode", 0.0, 1.0, 0.0).with_scale(Scale::Choice(names(&MODES)));
         let scaling_group = format!("operator {n} key scaling");
         let scaling = |name: &str, min, max, default| {
             ParameterInfo::new(format!("op {n} {name}"), min, max, default)
@@ -485,8 +482,7 @@ mod tests {
             p.pitch_envelope.times[0].info().label.as_deref(),
             Some("Time 1")
         );
-        let caption = p.operators[0].mode.info().row_caption.as_deref();
-        assert_eq!(caption, Some("Operators"));
+        assert!(p.all().iter().all(|q| q.info().row_caption.is_none()));
         Ok(())
     }
 
