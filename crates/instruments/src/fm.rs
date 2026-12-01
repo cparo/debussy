@@ -1,5 +1,5 @@
 //! [`Fm`]: the built-in polyphonic FM synthesizer (`docs/architecture/instruments.md`
-//! "FM synthesizer", ADR-0177).
+//! "FM Synth", ADR-0177).
 //!
 //! Each voice runs six sine operators connected by one of 32 algorithms: modulators move their
 //! targets' phase, one operator feeds back, and the carriers are summed. Every operator has a
@@ -458,7 +458,7 @@ struct Running {
 }
 
 /// The built-in polyphonic FM synthesizer, kind id `"fm"`: event input 0 (notes, on any
-/// channel) and stereo audio output 0. See `docs/architecture/instruments.md` "FM synthesizer"
+/// channel) and stereo audio output 0. See `docs/architecture/instruments.md` "FM Synth"
 /// for its signal flow and parameters.
 pub struct Fm {
     parameters: Parameters,

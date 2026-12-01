@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2026-11-30
 - **Issue:** —
-- **Architecture:** [Synthesizer](../architecture/instruments.md#synthesizer)
+- **Architecture:** [Subtractive Synth](../architecture/instruments.md#subtractive-synth)
 
 ## Context
 
@@ -17,8 +17,8 @@ synthesis they do.
 
 - The instrument kind `synth` is shown as **Subtractive Synth**, and `fm` as **FM Synth**, in
   menus, node titles and the user guide.
-- Only the shown names change. The kind ids that saved projects use (`synth`, `fm`), the Rust
-  types and the architecture headings keep their names.
+- The architecture headings take the shown names. The kind ids that saved projects use
+  (`synth`, `fm`) and the Rust types keep theirs.
 - A future synthesizer kind is named the same way: its kind of synthesis, then "Synth".
 
 ## Alternatives considered
@@ -33,5 +33,5 @@ synthesis they do.
 ## Consequences
 
 - Menus still list instruments alphabetically: FM Synth, Sampler, Subtractive Synth.
-- Source comments and docs that cite `docs/architecture/instruments.md` "Synthesizer" and
-  "FM synthesizer" stay valid.
+- The two instrument headings in the architecture, formerly Synthesizer and FM synthesizer, were
+  renamed to match, and the source comments and ADR links citing them moved with them.

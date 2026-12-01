@@ -1,5 +1,5 @@
 //! [`Synth`]: the built-in polyphonic subtractive synthesizer (`docs/architecture/instruments.md`
-//! "Synthesizer", ADR-0148).
+//! "Subtractive Synth", ADR-0148).
 //!
 //! Each voice sums two MinBLEP oscillators, removes their DC, and runs them through a low-pass of
 //! 6 to 24 dB per octave (ADR-0168) and an amplitude envelope; a second envelope, velocity and the shared
@@ -718,7 +718,7 @@ struct Running {
 
 /// The built-in polyphonic subtractive synthesizer, kind id `"synth"`: event input 0 (notes, on
 /// any channel) and stereo audio output 0. See `docs/architecture/instruments.md`
-/// "Synthesizer" for its signal flow and parameters.
+/// "Subtractive Synth" for its signal flow and parameters.
 pub struct Synth {
     parameters: Parameters,
     running: Option<Running>,

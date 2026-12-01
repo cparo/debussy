@@ -1,5 +1,5 @@
 //! One FM operator, a sine oscillator modulated in phase, and its keyboard scaling
-//! (`docs/architecture/instruments.md` "FM synthesizer", ADR-0177).
+//! (`docs/architecture/instruments.md` "FM Synth", ADR-0177).
 
 use std::f32::consts::TAU;
 
