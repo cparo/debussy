@@ -96,17 +96,8 @@ pub(crate) fn tile<'a>(spec: CurveSpec, curve: InstrumentCurve) -> Element<'a, M
     column![caption, face].spacing(4).into()
 }
 
-/// What the editor's gestures do, shown beneath it.
-const EDITOR_HINT: &str = "Click to add an anchor, drag to move one, Delete to remove the \
-     selected one. \u{2325}-drag a handle to break it from its partner.";
-/// What an envelope editor's gestures do, shown beneath it.
-const ENVELOPE_HINT: &str = "Click to add an anchor, drag to move one, Delete to remove the \
-     selected one. \u{2325}-drag a handle to break it from its partner. Drag the sustain bar to \
-     hold the note at another point.";
-
 /// The editor on the curve `editing` shows, `width` wide: a heading with "Enable Sustain" (for
-/// an envelope), "Reset" and ×, the curve over its axes, and a line on what the gestures do.
-/// Empty if the curve is gone.
+/// an envelope), "Reset" and ×, over the curve and its axes. Empty if the curve is gone.
 pub(crate) fn editor<'a>(
     editing: &CurveEditing,
     state: &State,
@@ -137,10 +128,6 @@ pub(crate) fn editor<'a>(
             .on_press(Message::Dialog(DialogMessage::SetSustain(at)))
             .style(theme::control_button(held))
     });
-    let hint = match view.spec.role {
-        CurveRole::Envelope => ENVELOPE_HINT,
-        CurveRole::Key => EDITOR_HINT,
-    };
     let header = row![
         text(title).size(14),
         Space::new().width(Fill),
@@ -158,8 +145,7 @@ pub(crate) fn editor<'a>(
     let plot = canvas_widget(view)
         .width(Length::Fixed(width))
         .height(Length::Fixed(EDITOR_HEIGHT));
-    let hint = text(hint).size(12).style(text::secondary);
-    column![header, plot, hint]
+    column![header, plot]
         .spacing(8)
         .width(Length::Fixed(width))
         .into()

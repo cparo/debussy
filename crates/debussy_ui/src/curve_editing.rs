@@ -207,8 +207,8 @@ impl CurveEditing {
     }
 
     /// The pointer, dragging from a press, is at `x` and `value`, with `near` the x within snap
-    /// distance of it: the grabbed anchor or handle moves by as much as the pointer has, `alt`
-    /// breaking a handle's link; the sustain bar moves to the anchor in `near`, else to a new
+    /// distance of it: the grabbed anchor or handle moves by as much as the pointer has, a handle
+    /// alone unless `alt` links the opposite one to turn with it; the sustain bar moves to the anchor in `near`, else to a new
     /// anchor at `x` that keeps the curve's shape ([`edit::hold_at`]), worked out afresh from the
     /// curve as the drag began so the bar leaves no anchors behind. The node plays the new shape.
     /// A shape that is not a valid curve is ignored, so the drag stays at its last valid place.
@@ -243,7 +243,7 @@ impl CurveEditing {
                     _ => (Side::Out, a.out_handle),
                 };
                 let offset = (handle.dx + dx, handle.dy + dy);
-                edit::move_handle(&spec, origin, i, side, offset, !alt, drag.scale)
+                edit::move_handle(&spec, origin, i, side, offset, alt, drag.scale)
             }),
         };
         match moved {
@@ -434,6 +434,30 @@ mod tests {
             *dragged
         );
         assert_eq!(editing.release(), []);
+        Ok(())
+    }
+
+    #[test]
+    fn test_handle_drags_move_one_handle_unless_alt_links_them() -> TestResult {
+        let (session, node) = synth()?;
+        let (_, before) = CurveEditing::open(session.state(), node, "amp envelope".to_owned())
+            .and_then(|e| e.curve(session.state()))
+            .ok_or("no curve")?;
+        // The decay anchor has both handles shaping segments.
+        let i = 2;
+        let out = before.anchors[i].out_handle;
+        let drag = |alt: bool| -> Result<InstrumentCurve, Box<dyn std::error::Error>> {
+            let mut editing = CurveEditing::open(session.state(), node, "amp envelope".to_owned())
+                .ok_or("none")?;
+            editing.press(session.state(), &press(0.0, 0.0, Some(Grab::Out(i))));
+            editing.drag_to(session.state(), out.dx / 2.0, -6.0, (0.0, 0.0), alt);
+            Ok(editing.curve(session.state()).ok_or("no curve")?.1)
+        };
+        let alone = drag(false)?;
+        assert_ne!(alone.anchors[i].out_handle, out);
+        assert_eq!(alone.anchors[i].in_handle, before.anchors[i].in_handle);
+        let linked = drag(true)?;
+        assert_ne!(linked.anchors[i].in_handle, before.anchors[i].in_handle);
         Ok(())
     }
 

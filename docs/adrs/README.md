@@ -209,4 +209,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0183](0183-an-instrument-s-curves-are-edited-from-tiles-in.md) | An instrument's curves are edited from tiles in its group strips in a large editor that replaces the dialog's controls | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
 | [ADR-0184](0184-a-node-dialog-s-parameter-controls-are-drawn-in.md) | A node dialog's parameter controls are drawn in the control colour | Accepted | [Layout](../architecture/user-interface.md#layout) |
 | [ADR-0185](0185-an-envelope-s-sustain-is-a-draggable-bar-toggled.md) | An envelope's sustain is a draggable bar toggled from the curve editor's heading | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
+| [ADR-0186](0186-a-curve-editor-handle-drag-moves-one-handle-unless.md) | A curve editor handle drag moves one handle unless Option is held | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
 

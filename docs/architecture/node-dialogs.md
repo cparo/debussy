@@ -79,7 +79,7 @@ least 0.5 s, fixed during a drag; its sustain anchor is hollow, with a thin vert
 through it labelled "sustain" at the top (a tile draws the bar unlabelled). A keyboard curve's
 axis is notes 0–127, labelled at every other C. A press off an anchor adds one, with horizontal
 handles a third of the way to each neighbour; a drag moves an anchor or the selected anchor's
-handle, the opposite handle turning with it unless ⌥ is held; Delete or Backspace removes the
+handle, the opposite handle staying put unless ⌥ is held, which turns it with the dragged one ([ADR-0186](../adrs/0186-a-curve-editor-handle-drag-moves-one-handle-unless.md)); Delete or Backspace removes the
 selected anchor. A drag of the sustain bar (anchors and handles catch a press first) moves the
 sustain to the anchor within 8 pixels along x, the nearest if several, else to a new anchor
 splitting the segment there without changing the curve's shape, worked out from the curve as the

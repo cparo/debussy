@@ -18,8 +18,8 @@ back to the controls, or **Reset** to put the curve back to how it started.
 - **Move a point** — drag it. A point can't pass its neighbours, and an envelope's first point
   stays at the start of the note.
 - **Shape the curve** — click a point to select it and show its two handles, then drag a handle to
-  bend the curve on either side. The other handle turns with it, keeping the curve smooth; hold
-  **⌥** (Option) while dragging to move one handle alone, for a sharp corner.
+  bend the curve on that side. The other handle stays where it is; hold **⌥** (Option) while
+  dragging to turn the other handle with it, keeping the curve smooth through the point.
 - **Remove a point** — select it and press **Delete**. A curve keeps at least one point.
 
 A handle dragged past the next point stops at it, and dragging a point close to its neighbour

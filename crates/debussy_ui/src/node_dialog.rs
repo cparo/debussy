@@ -111,8 +111,8 @@ pub enum DialogMessage {
     SetSustain(Option<SustainAt>),
     /// A press in the curve editor.
     CurvePress(CurvePress),
-    /// The pointer, dragging from a curve editor press, is at `x` and `value`; `alt` breaks a
-    /// handle's link.
+    /// The pointer, dragging from a curve editor press, is at `x` and `value`; `alt` links a
+    /// dragged handle's opposite to turn with it.
     CurveMove {
         /// Where, on the curve's x axis.
         x: f64,
