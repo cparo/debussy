@@ -849,24 +849,13 @@ impl App {
         });
         // An effect's or instrument's display stays fixed at the full dialog width, above a
         // black line; only the controls beneath it scroll.
-        // While a curve is dragged, the display plays its live shape.
-        let shown_curves = match (&node.kind, self.curve_editing()) {
-            (NodeKind::Instrument { curves, .. }, Some(editing)) => {
-                Some(editing.shown_curves(curves))
-            }
-            _ => None,
-        };
-        let shown_kind = match (&node.kind, &shown_curves) {
-            (NodeKind::Instrument { kind, .. }, Some(curves)) => {
-                Some(DisplayKind::Instrument(kind, curves))
-            }
-            _ => DisplayKind::of(&node.kind),
-        };
-        let display = shown_kind
-            .zip(self.parameters(id))
-            .map(|(kind, parameters)| {
-                display_area(kind, &parameters.values(), self.display_settings())
-            });
+        // A curve being dragged reaches the display when the drag ends.
+        let display =
+            DisplayKind::of(&node.kind)
+                .zip(self.parameters(id))
+                .map(|(kind, parameters)| {
+                    display_area(kind, &parameters.values(), self.display_settings())
+                });
         let body = scrollable(body)
             .direction(scrollable::Direction::Both {
                 vertical: scrollable::Scrollbar::default(),

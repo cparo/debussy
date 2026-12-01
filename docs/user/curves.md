@@ -22,11 +22,12 @@ back to the controls, or **Reset** to put the curve back to how it started.
   **⌥** (Option) while dragging to move one handle alone, for a sharp corner.
 - **Remove a point** — select it and press **Delete**. A curve keeps at least one point.
 
-A shape the synth can't play, such as a handle that bends the curve back in time, is refused: the
-point stays where it last could be.
+A handle dragged past the next point stops at it, and dragging a point close to its neighbour
+shortens the handles between them. A shape the synth can't play, such as a handle that bends the
+curve back in time, is refused: the point stays where it last could be.
 
 You can draw while a song plays. The synth plays your shape as you drag, and the picture above the
-controls follows it. Each drag, added point or removed point is one step to undo.
+controls shows it when you let go. Each drag, added point or removed point is one step to undo.
 
 ## Envelopes
 

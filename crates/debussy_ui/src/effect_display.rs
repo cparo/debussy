@@ -117,6 +117,22 @@ impl<'a> DisplayKind<'a> {
     }
 }
 
+/// What a [`Picture`] was made from: whether an instrument, its kind and curves, its parameter
+/// values, the sample rate and the frames in a whole note.
+#[derive(Debug, PartialEq)]
+struct PictureKey {
+    kind: (bool, String, Option<BTreeMap<String, InstrumentCurve>>),
+    values: Vec<f32>,
+    sample_rate: u32,
+    frames_per_whole_note: f64,
+}
+
+thread_local! {
+    /// The last picture made, with what it was made from ([`Picture::remembered`]).
+    static LAST_PICTURE: RefCell<Option<(PictureKey, Option<Picture>)>> =
+        const { RefCell::new(None) };
+}
+
 /// What a display area pictures: an effect's curve or an instrument's note.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Picture {
@@ -144,6 +160,36 @@ impl Picture {
                     .map(Picture::Effect)
             }
         }
+    }
+
+    /// [`Picture::of`], made again only when what it is made from differs from the last call's:
+    /// the dialog is redrawn on every message, far more often than its node changes, and an
+    /// instrument's picture renders a whole note.
+    fn remembered(
+        kind: DisplayKind<'_>,
+        values: &[f32],
+        sample_rate: u32,
+        frames_per_whole_note: f64,
+    ) -> Option<Picture> {
+        let key = PictureKey {
+            kind: match kind {
+                DisplayKind::Effect(id) => (false, id.to_owned(), None),
+                DisplayKind::Instrument(id, curves) => (true, id.to_owned(), Some(curves.clone())),
+            },
+            values: values.to_vec(),
+            sample_rate,
+            frames_per_whole_note,
+        };
+        LAST_PICTURE.with_borrow_mut(|last| {
+            if let Some((made_from, picture)) = last.as_ref()
+                && *made_from == key
+            {
+                return picture.clone();
+            }
+            let picture = Picture::of(kind, values, sample_rate, frames_per_whole_note);
+            *last = Some((key, picture.clone()));
+            picture
+        })
     }
 
     /// The display area's height for this picture, in logical pixels.
@@ -202,7 +248,7 @@ pub(crate) fn display_area<'a>(
         frames_per_whole_note,
         scale,
     } = settings;
-    let picture = Picture::of(kind, values, sample_rate, frames_per_whole_note);
+    let picture = Picture::remembered(kind, values, sample_rate, frames_per_whole_note);
     let height = picture.as_ref().map_or(DISPLAY_HEIGHT, Picture::height);
     let body: Element<'a, Message> = match picture {
         Some(picture) => canvas(DisplayView {

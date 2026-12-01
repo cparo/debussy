@@ -450,6 +450,11 @@ pub struct App {
     pub(crate) curve_point: Option<(CurveId, usize)>,
     /// A curve point or handle being dragged.
     pub(crate) curve_drag: Option<CurveDrag>,
+    /// A dragged instrument curve's shape not yet handed to its node: the node and its curves.
+    live_curves: Option<(
+        NodeId,
+        std::collections::BTreeMap<String, project_model::InstrumentCurve>,
+    )>,
     /// How far the tracks, gutter and board are scrolled down, in logical pixels.
     pub(crate) scrolled: f32,
     /// The track pane's share of the window's width.
@@ -569,6 +574,7 @@ impl App {
             renaming: None,
             curve_point: None,
             curve_drag: None,
+            live_curves: None,
             scrolled: 0.0,
             split: DEFAULT_SPLIT,
             selection: None,
@@ -921,7 +927,11 @@ impl App {
     /// Whether the interface needs a tick every display frame: while playing or starting.
     pub fn wants_ticks(&self) -> bool {
         // While armed, ticks drive the input meters.
-        self.engine.is_playing() || self.recording_pending() || !self.arming.is_empty()
+        // While a dragged curve waits to be handed over, ticks hand it over.
+        self.engine.is_playing()
+            || self.recording_pending()
+            || !self.arming.is_empty()
+            || self.live_curves.is_some()
     }
 
     /// Handles `message`, then saves the project if it changed
@@ -1165,6 +1175,7 @@ impl App {
                 self.follow_playhead();
                 let result = self.bridge.commit();
                 self.report(result.map_err(|e| e.to_string()));
+                self.draw_live_curves();
                 if let Some(error) = self.services.audio_error() {
                     // Pause, holding the playhead; a take being recorded ends here.
                     let _ = self.engine.pause();
@@ -1432,6 +1443,12 @@ impl App {
                 if self.renaming.is_some() || self.node_text.is_some() {
                     return;
                 }
+                // With the curve editor open, they remove its selected anchor instead; the patch
+                // board beneath the dialog still hears them.
+                if self.curve_editing().is_some() {
+                    self.dialog_message(DialogMessage::RemoveCurveAnchor);
+                    return;
+                }
                 match self.selection {
                     Some(Selection::Wire(id)) => {
                         self.selection = None;
@@ -1596,6 +1613,23 @@ impl App {
         self.run(commands);
     }
 
+    /// Hands the dragged curves waiting in `live_curves` to their node, once the last plan has
+    /// reached the audio thread: a drag moves faster than plans are taken, so only the latest
+    /// shape is sent and the ones between are dropped.
+    fn draw_live_curves(&mut self) {
+        if self.bridge.is_pending() {
+            let result = self.bridge.commit();
+            self.report(result.map_err(|e| e.to_string()));
+            if self.bridge.is_pending() {
+                return;
+            }
+        }
+        if let Some((node, curves)) = self.live_curves.take() {
+            let result = self.bridge.draw_live(node, &curves);
+            self.report(result.map_err(|e| e.to_string()));
+        }
+    }
+
     /// The node dialog's curve editor, if it is open.
     pub(crate) fn curve_editing(&self) -> Option<&crate::curve_editing::CurveEditing> {
         self.dialog.curve_editing(self.open_node())
@@ -1606,6 +1640,8 @@ impl App {
         for command in commands {
             match command {
                 Command::Edit(edit) => {
+                    // A recorded edit supersedes a drag's shape still waiting to be handed over.
+                    self.live_curves = None;
                     let result = self.bridge.edit(&mut self.session, |s| s.apply(edit));
                     self.report(result.map_err(|e| e.to_string()));
                 }
@@ -1615,8 +1651,8 @@ impl App {
                     }
                 }
                 Command::DrawLive { node, curves } => {
-                    let result = self.bridge.draw_live(node, &curves);
-                    self.report(result.map_err(|e| e.to_string()));
+                    self.live_curves = Some((node, curves));
+                    self.draw_live_curves();
                 }
                 Command::Status(message) => self.status = Some(message),
                 Command::StepChannels(node, delta) => self.step_channels(node, delta),

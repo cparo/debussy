@@ -73,7 +73,7 @@ An instrument's drawn curves (`docs/architecture/instruments.md` "Curve envelope
 one; a group with only curves has a strip after the last group of its row whose name begins its
 own, else at its row's end. A tile press replaces the scrolling body with the editor, the
 window's width and 300 pixels tall, under a heading with "Reset" (the kind's default, one step)
-and × (back to the controls); the display above follows the curve as dragged. An envelope's
+and × (back to the controls); the display above shows a dragged curve once the drag ends. An envelope's
 time axis spaces `ln(1 + t / 10 ms)` evenly from 0 to 1.5 times its last anchor's time, at
 least 0.5 s, fixed during a drag; its sustain anchor is hollow and followed by a 28-pixel
 hatched gap where the note holds. A keyboard curve's axis is notes 0–127, labelled at every
@@ -81,9 +81,10 @@ other C. A press off an anchor adds one, with horizontal handles a third of the 
 neighbour; a drag moves an anchor or the selected anchor's handle, the opposite handle turning
 with it unless ⌥ is held; Delete or Backspace removes the selected anchor; ⌘-press on an anchor
 sets the sustain there or clears it. An envelope's first anchor stays at 0 s and cannot be
-removed, nor can a curve's only anchor. A gesture that would make an invalid curve is
-refused. Edits are allowed while playing; a drag is handed to the running node unrecorded and
-recorded as one step on release. Tiles and the editor take no keyboard focus, and Tab finds no
+removed, nor can a curve's only anchor. A dragged handle that would reach past its neighbour, or a handle
+facing a dragged anchor that would break its segment, is shortened along its direction; a
+gesture that would still make an invalid curve is refused. Edits are allowed while playing; a drag is handed to the running node unrecorded, only its
+latest shape once the last plan has been taken, and recorded as one step on release. Tiles and the editor take no keyboard focus, and Tab finds no
 control while the editor is open
 ([ADR-0183](../adrs/0183-an-instrument-s-curves-are-edited-from-tiles-in.md)).
 

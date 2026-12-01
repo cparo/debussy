@@ -96,8 +96,10 @@ pub(crate) fn add(
 }
 
 /// `curve` with anchor `i` moved to `x` and `value`, each clamped to the spec's, its handles
-/// moving with it; an envelope's first anchor stays at 0 seconds. `None` if `i` is out of range
-/// or the move breaks the curve, such as by passing a neighbour.
+/// moving with it; an envelope's first anchor stays at 0 seconds. If the handles facing across
+/// either of its segments would then break the curve, they are clamped to a third of the
+/// segment's gap. `None` if `i` is out of range or the move still breaks the curve, such as by
+/// passing a neighbour.
 pub(crate) fn move_anchor(
     spec: &CurveSpec,
     curve: &InstrumentCurve,
@@ -116,14 +118,21 @@ pub(crate) fn move_anchor(
         x.clamp(0.0, x_limit(spec))
     };
     anchor.value = spec.range.clamp(f64::from(value)) as f32;
+    if spec.check(&next).is_err() {
+        if i > 0 {
+            clamp_segment(&mut next.anchors, i - 1);
+        }
+        clamp_segment(&mut next.anchors, i);
+    }
     valid(spec, next)
 }
 
 /// `curve` with anchor `i`'s `side` handle set to offset (`dx`, `dy`). When `linked`, the
 /// opposite handle turns to point the opposite way and keeps its length on screen, where `scale`
 /// is the editor's pixels per unit of x and of value at the anchor, as
-/// [`crate::curve_edit::move_handle`] does. `None` if `i` is out of range or the result breaks
-/// the curve, such as a handle pointing backwards along x.
+/// [`crate::curve_edit::move_handle`] does. A handle reaching past the neighbour on its side is
+/// shortened, keeping its direction, to reach no further. `None` if `i` is out of range or the
+/// result breaks the curve, such as a handle pointing backwards along x.
 pub(crate) fn move_handle(
     spec: &CurveSpec,
     curve: &InstrumentCurve,
@@ -148,14 +157,23 @@ pub(crate) fn move_handle(
         Side::In => (&mut anchor.in_handle, &mut anchor.out_handle),
         Side::Out => (&mut anchor.out_handle, &mut anchor.in_handle),
     };
-    *handle = moved;
+    // How far each side's segment reaches along x.
+    let x = curve.anchors[i].x;
+    let before = i.checked_sub(1).map_or(0.0, |j| x - curve.anchors[j].x);
+    let after = curve.anchors.get(i + 1).map_or(0.0, |a| a.x - x);
+    let (reach, opposite_reach) = match side {
+        Side::In => (before, after),
+        Side::Out => (after, before),
+    };
+    *handle = clamp_reach(moved, reach);
     if linked && opposite_used {
         let (sx, sy) = scale;
         let length = |h: AnchorHandle| (h.dx * sx).hypot(f64::from(h.dy) * sy);
         let (moved_length, kept_length) = (length(moved), length(*opposite));
         if moved_length > 0.0 && kept_length > 0.0 {
             let k = kept_length / moved_length;
-            *opposite = AnchorHandle::new(-dx * k, (-f64::from(dy) * k) as f32);
+            let turned = AnchorHandle::new(-dx * k, (-f64::from(dy) * k) as f32);
+            *opposite = clamp_reach(turned, opposite_reach);
         }
     }
     valid(spec, next)
@@ -313,6 +331,39 @@ mod tests {
             move_handle(&spec, &envelope(), 1, Side::Out, (-0.1, 0.0), false, scale),
             None
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_drags_past_a_neighbour_shorten_handles_rather_than_refuse() -> TestResult {
+        let spec = amp()?;
+        // The sustain anchor's out-handle dragged to 2 s, past the last anchor at 1 s, reaches
+        // it and no further, keeping its direction.
+        let moved = move_handle(
+            &spec,
+            &envelope(),
+            1,
+            Side::Out,
+            (1.9, -19.0),
+            false,
+            (1.0, 1.0),
+        )
+        .ok_or("refused")?;
+        let out = moved.anchors[1].out_handle;
+        assert!((out.dx - 0.9).abs() < 1e-12 && (out.dy - -9.0).abs() < 1e-4);
+        // An anchor dragged close to its neighbour clamps the handles facing across.
+        let long = move_handle(
+            &spec,
+            &envelope(),
+            1,
+            Side::Out,
+            (0.8, 0.0),
+            false,
+            (1.0, 1.0),
+        )
+        .ok_or("refused")?;
+        let moved = move_anchor(&spec, &long, 2, 0.2, -96.0).ok_or("refused")?;
+        assert!(moved.anchors[1].out_handle.dx <= 0.1 / 3.0 + 1e-12);
         Ok(())
     }
 

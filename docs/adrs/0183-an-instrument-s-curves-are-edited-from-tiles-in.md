@@ -22,7 +22,8 @@ drag reaches a playing synth, and whether tiles join the dialog's keyboard focus
   begins its own (and after siblings already placed there), else at the end of its row.
 - A tile press replaces the dialog's scrolling body with the editor, as wide as the body's window
   and 300 px tall, with "Reset" (back to the kind's default, one step) and × (back to the
-  controls). The display above shows the curve as dragged.
+  controls). The display above shows a dragged curve once the drag ends: it renders a whole
+  note, too slow to redo on every pointer move.
 - An envelope's time axis spaces `ln(1 + t / 10 ms)` evenly, from 0 to 1.5 times its last anchor
   (at least 0.5 s), held fixed while a drag lasts. The sustain anchor is hollow and followed by
   a 28-pixel hatched gap. A keyboard curve's axis runs linearly over notes 0–127, labelled at
@@ -30,9 +31,11 @@ drag reaches a playing synth, and whether tiles join the dialog's keyboard focus
 - Gestures follow the automation lanes: a press off an anchor adds one, a drag moves an anchor or
   the selected anchor's handle, ⌥ breaks a handle's link, Delete removes the selected anchor; an
   envelope's first anchor stays at 0 s. ⌘-press on an anchor sets or clears the sustain there.
-  A gesture that would make an invalid curve is refused.
+  A drag shortens a handle that would pass a neighbour, rather than refusing the move; a
+  gesture that would still make an invalid curve is refused.
 - Edits are allowed while playing. A drag is handed to the running node unrecorded
-  (`Bridge::draw_live`), and recorded as one `SetInstrumentCurve` on release.
+  (`Bridge::draw_live`), only its latest shape and only once the last plan has been taken, and
+  recorded as one `SetInstrumentCurve` on release.
 - Tiles and the editor take no keyboard focus; with the editor open, Tab finds no control.
 
 ## Alternatives considered
@@ -55,4 +58,7 @@ drag reaches a playing synth, and whether tiles join the dialog's keyboard focus
   order and arrow-key nudges.
 - The placement rule for curve-only groups relies on group names extending one another; a kind
   whose names do not gets its curve groups at the end of their rows.
-- Each drag step bakes the curves on the interface thread, fast enough for 64 anchors.
+- Each shape handed over bakes the curves and compiles a plan on the interface thread; shapes
+  between plans are dropped, so the sound follows a fast drag in steps.
+- The display renders its note only when the node's values or curves change, not on every
+  redraw.
