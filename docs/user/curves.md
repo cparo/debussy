@@ -35,11 +35,15 @@ An envelope runs from left to right over the time since you pressed the key. The
 stretched at the start, so a quick attack of a few milliseconds is as easy to draw as a release of
 several seconds; it runs a little past the envelope's last point.
 
-One point can be the **sustain** point, drawn hollow. When you press a key, the envelope plays up
-to the sustain point and stays there while you hold the key; when you let go, it plays the rest.
-The striped gap after the sustain point stands for that hold, however long it lasts.
-**⌘-click** (Command-click) a point to make it the sustain point, or ⌘-click the sustain point to
-have none. With no sustain point the envelope plays straight through when you press a key, and
+The thin vertical line labelled **sustain** marks where the note holds. When you press a key,
+the envelope plays up to that line and stays there while you hold the key; when you let go, it
+plays the rest. Drag the line left or right to move it: dropped within a few pixels of a point it
+snaps to that point (drawn hollow), and anywhere else it adds a new point there without changing
+the curve's shape.
+
+Click **Enable Sustain**, next to **Reset**, to turn the sustain off; its point stays. Click it
+again to put the sustain back where it was. With no sustain the envelope plays straight through
+when you press a key, and
 letting go makes no difference: use it for drums and plucks.
 
 If you let go before the envelope reaches the sustain point, or play a note again while it is

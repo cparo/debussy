@@ -1,8 +1,8 @@
 //! An instrument curve drawn on a canvas, small as a group strip's tile or large as the dialog's
 //! curve editor (`docs/architecture/node-dialogs.md` "Curve editor", ADR-0182). An envelope runs
-//! over a log time axis, its sustain anchor followed by a fixed-width hatched gap where the note
-//! holds; a keyboard curve runs over the notes, 0 to 127. The editor adds axes and labels, and
-//! the presses and drags that edit the curve.
+//! over a log time axis, a thin vertical bar at its sustain anchor where the note holds; a
+//! keyboard curve runs over the notes, 0 to 127. The editor adds axes and labels, and the presses
+//! and drags that edit the curve.
 
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Program, Stroke, Text};
 use iced::widget::{Space, button, canvas as canvas_widget, column, container, row, text, tooltip};
@@ -16,7 +16,7 @@ use project_model::notation::pitch_name;
 use project_model::{Key, State};
 
 use crate::app::Message;
-use crate::curve_editing::{CurveEditing, CurvePress};
+use crate::curve_editing::{CurveEditing, CurvePress, SustainAt};
 use crate::curve_lane::Grab;
 use crate::effect_panel::capitalised;
 use crate::node_dialog::DialogMessage;
@@ -34,12 +34,13 @@ const KNEE: f64 = 0.01;
 const MIN_EXTENT: f64 = 0.5;
 /// How far past its last anchor an envelope's axis runs, as a multiple of the anchor's time.
 const EXTENT_ROOM: f64 = 1.5;
-/// The hatched gap at a sustain anchor in a tile, in logical pixels.
-const TILE_GAP: f32 = 8.0;
-/// The hatched gap at a sustain anchor in the editor, in logical pixels.
-const EDITOR_GAP: f32 = 28.0;
-/// The spacing of the gap's hatching, in logical pixels.
-const HATCH_STEP: f32 = 5.0;
+/// How near, along x, a dragged or restored sustain bar must come to an anchor to hold there
+/// rather than at a new anchor, in logical pixels.
+const SUSTAIN_SNAP: f32 = 8.0;
+/// The sustain bar's label.
+const SUSTAIN_LABEL: &str = "sustain";
+/// Half the sustain label's width, roughly, where a press grabs the bar.
+const SUSTAIN_LABEL_HALF: f32 = 22.0;
 /// Samples drawn along each Bézier segment.
 const SEGMENT_SAMPLES: usize = 48;
 /// An anchor's side in the editor, in logical pixels.
@@ -48,8 +49,10 @@ const ANCHOR_SIZE: f32 = 8.0;
 const HANDLE_RADIUS: f32 = 3.0;
 /// How near a press must be to an anchor or handle to grab it.
 const HIT_RADIUS: f32 = 7.0;
-/// The gap above and below the editor's plot, so anchors at the range's ends stay whole.
+/// The gap below the editor's plot, so anchors at the range's bottom stay whole.
 const EDITOR_INSET: f32 = 6.0;
+/// The gap above the editor's plot, where the sustain bar's label sits.
+const EDITOR_TOP: f32 = 18.0;
 
 /// The x a curve of `spec` is shown over: an envelope from 0 to half again past its last
 /// anchor, at least [`MIN_EXTENT`]; a keyboard curve over every note.
@@ -95,11 +98,15 @@ pub(crate) fn tile<'a>(spec: CurveSpec, curve: InstrumentCurve) -> Element<'a, M
 
 /// What the editor's gestures do, shown beneath it.
 const EDITOR_HINT: &str = "Click to add an anchor, drag to move one, Delete to remove the \
-     selected one. \u{2318}-click an anchor to hold there while the key is down, or to stop \
-     holding. \u{2325}-drag a handle to break it from its partner.";
+     selected one. \u{2325}-drag a handle to break it from its partner.";
+/// What an envelope editor's gestures do, shown beneath it.
+const ENVELOPE_HINT: &str = "Click to add an anchor, drag to move one, Delete to remove the \
+     selected one. \u{2325}-drag a handle to break it from its partner. Drag the sustain bar to \
+     hold the note at another point.";
 
-/// The editor on the curve `editing` shows, `width` wide: a heading with "Reset" and ×, the
-/// curve over its axes, and a line on what the gestures do. Empty if the curve is gone.
+/// The editor on the curve `editing` shows, `width` wide: a heading with "Enable Sustain" (for
+/// an envelope), "Reset" and ×, the curve over its axes, and a line on what the gestures do.
+/// Empty if the curve is gone.
 pub(crate) fn editor<'a>(
     editing: &CurveEditing,
     state: &State,
@@ -112,19 +119,6 @@ pub(crate) fn editor<'a>(
         "" => capitalised(&spec.group),
         label => format!("{} \u{2014} {label}", capitalised(&spec.group)),
     };
-    let header = row![
-        text(title).size(14),
-        Space::new().width(Fill),
-        button(text("Reset").size(12))
-            .on_press(Message::Dialog(DialogMessage::ResetCurve))
-            .style(theme::control_button(false)),
-        button(text("\u{d7}").size(22))
-            .on_press(Message::Dialog(DialogMessage::CloseCurve))
-            .padding([0, 4])
-            .style(theme::bare),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
     let view = CurveEditorView {
         extent: editing
             .drag_extent()
@@ -135,10 +129,36 @@ pub(crate) fn editor<'a>(
         dragging: editing.is_dragging(),
         editor: true,
     };
+    let size = Size::new(width, EDITOR_HEIGHT);
+    let sustain = editing.restore_x(&view.spec, &view.curve).map(|restore| {
+        let held = view.curve.sustain.is_some();
+        let at = (!held).then(|| view.mapping(size).sustain_at(restore));
+        button(text("Enable Sustain").size(12))
+            .on_press(Message::Dialog(DialogMessage::SetSustain(at)))
+            .style(theme::control_button(held))
+    });
+    let hint = match view.spec.role {
+        CurveRole::Envelope => ENVELOPE_HINT,
+        CurveRole::Key => EDITOR_HINT,
+    };
+    let header = row![
+        text(title).size(14),
+        Space::new().width(Fill),
+        sustain,
+        button(text("Reset").size(12))
+            .on_press(Message::Dialog(DialogMessage::ResetCurve))
+            .style(theme::control_button(false)),
+        button(text("\u{d7}").size(22))
+            .on_press(Message::Dialog(DialogMessage::CloseCurve))
+            .padding([0, 4])
+            .style(theme::bare),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     let plot = canvas_widget(view)
         .width(Length::Fixed(width))
         .height(Length::Fixed(EDITOR_HEIGHT));
-    let hint = text(EDITOR_HINT).size(12).style(text::secondary);
+    let hint = text(hint).size(12).style(text::secondary);
     column![header, plot, hint]
         .spacing(8)
         .width(Length::Fixed(width))
@@ -152,7 +172,7 @@ struct Mapping {
     left: f32,
     /// The plot's top edge.
     top: f32,
-    /// The plot's width, the sustain gap included.
+    /// The plot's width.
     width: f32,
     /// The plot's height.
     height: f32,
@@ -162,23 +182,9 @@ struct Mapping {
     range: (f32, f32),
     /// The x at the right edge.
     extent: f64,
-    /// The sustain anchor's x, after which the gap opens.
-    sustain: Option<f64>,
-    /// The gap's width.
-    gap: f32,
 }
 
 impl Mapping {
-    /// The width the x axis spans, the gap left out.
-    fn span(&self) -> f32 {
-        let gap = if self.sustain.is_some() {
-            self.gap
-        } else {
-            0.0
-        };
-        (self.width - gap).max(1.0)
-    }
-
     /// How far along the axis `x` lies, 0 at the left and 1 at the extent.
     fn fraction(&self, x: f64) -> f64 {
         match self.role {
@@ -195,32 +201,32 @@ impl Mapping {
         }
     }
 
-    /// The screen x of `x`, past the sustain gap if `after`.
-    fn x(&self, x: f64, after: bool) -> f32 {
-        let gap = if after && self.sustain.is_some() {
-            self.gap
-        } else {
-            0.0
-        };
-        self.left + (self.fraction(x) * f64::from(self.span())) as f32 + gap
+    /// The screen x of `x`.
+    fn x(&self, x: f64) -> f32 {
+        self.left + (self.fraction(x) * f64::from(self.width)) as f32
     }
 
-    /// The x at screen x `px`: the sustain anchor's anywhere in its gap.
+    /// The x at screen x `px`.
     fn x_value(&self, px: f32) -> f64 {
-        let along = f64::from(px - self.left);
-        let span = f64::from(self.span());
-        match self.sustain {
-            Some(sustain) => {
-                let at = self.fraction(sustain) * span;
-                if along <= at {
-                    self.at_fraction(along / span)
-                } else if along < at + f64::from(self.gap) {
-                    sustain
-                } else {
-                    self.at_fraction((along - f64::from(self.gap)) / span)
-                }
-            }
-            None => self.at_fraction(along / span),
+        self.at_fraction(f64::from(px - self.left) / f64::from(self.width))
+    }
+
+    /// The sustain at screen x `px`: its x, and the x within [`SUSTAIN_SNAP`] of it.
+    fn sustain_near(&self, px: f32) -> SustainAt {
+        SustainAt {
+            x: self.x_value(px),
+            near: (
+                self.x_value(px - SUSTAIN_SNAP),
+                self.x_value(px + SUSTAIN_SNAP),
+            ),
+        }
+    }
+
+    /// The sustain at `x`, with the x within [`SUSTAIN_SNAP`] of it.
+    fn sustain_at(&self, x: f64) -> SustainAt {
+        SustainAt {
+            x,
+            ..self.sustain_near(self.x(x))
         }
     }
 
@@ -242,20 +248,20 @@ impl Mapping {
             CurveRole::Envelope => (x * 1e-3).max(1e-6),
             CurveRole::Key => 1e-3,
         };
-        let sx = f64::from(self.x(x + step, false) - self.x(x, false)) / step;
+        let sx = f64::from(self.x(x + step) - self.x(x)) / step;
         let sy = f64::from(self.height) / f64::from(self.range.1 - self.range.0);
         (sx.abs().max(1e-9), sy)
     }
 }
 
-/// The canvas state: the modifiers held, which edit what a press or drag does.
+/// The canvas state: the modifiers held, which edit what a drag does.
 #[derive(Default)]
 pub(crate) struct CurveEditorState {
     modifiers: keyboard::Modifiers,
 }
 
-/// Draws an instrument curve; as the editor, a press adds an anchor or grabs one, ⌘ and a press
-/// on an anchor sets or clears the sustain, and a drag from a grab moves it.
+/// Draws an instrument curve; as the editor, a press adds an anchor or grabs one or the sustain
+/// bar, and a drag from a grab moves it.
 pub(crate) struct CurveEditorView {
     /// The curve's spec.
     pub spec: CurveSpec,
@@ -274,24 +280,15 @@ pub(crate) struct CurveEditorView {
 impl CurveEditorView {
     /// The mapping onto a canvas of `size`.
     fn mapping(&self, size: Size) -> Mapping {
-        let (left, top, width, height, gap) = if self.editor {
+        let (left, top, width, height) = if self.editor {
             (
                 LEFT_GUTTER,
-                EDITOR_INSET,
+                EDITOR_TOP,
                 size.width - LEFT_GUTTER - EDITOR_INSET,
-                size.height - BOTTOM_GUTTER - 2.0 * EDITOR_INSET,
-                EDITOR_GAP,
+                size.height - BOTTOM_GUTTER - EDITOR_TOP - EDITOR_INSET,
             )
         } else {
-            (2.0, 3.0, size.width - 4.0, size.height - 6.0, TILE_GAP)
-        };
-        let sustain = match self.spec.role {
-            CurveRole::Envelope => self
-                .curve
-                .sustain
-                .and_then(|s| self.curve.anchors.get(s))
-                .map(|a| a.x),
-            CurveRole::Key => None,
+            (2.0, 3.0, size.width - 4.0, size.height - 6.0)
         };
         Mapping {
             left,
@@ -301,23 +298,37 @@ impl CurveEditorView {
             role: self.spec.role,
             range: (self.spec.range.min, self.spec.range.max),
             extent: self.extent.max(1e-3),
-            sustain,
-            gap,
         }
     }
 
-    /// Whether anchor `i` lies past the sustain gap.
-    fn after(&self, i: usize) -> bool {
-        self.curve.sustain.is_some_and(|s| i > s)
+    /// The sustain anchor's x, for an envelope that holds.
+    fn sustain_x(&self) -> Option<f64> {
+        match self.spec.role {
+            CurveRole::Envelope => self
+                .curve
+                .sustain
+                .and_then(|s| self.curve.anchors.get(s))
+                .map(|a| a.x),
+            CurveRole::Key => None,
+        }
     }
 
-    /// Anchor `i` on screen.
-    fn anchor(&self, m: &Mapping, i: usize, a: &Anchor) -> Point {
-        Point::new(m.x(a.x, self.after(i)), m.y(f64::from(a.value)))
+    /// Anchor `a` on screen.
+    fn anchor(&self, m: &Mapping, a: &Anchor) -> Point {
+        Point::new(m.x(a.x), m.y(f64::from(a.value)))
     }
 
-    /// The handles of anchor `i` that shape a segment, on screen; an out-handle of the sustain
-    /// anchor lies past the gap, with the segment it shapes.
+    /// Whether a press at `at` catches the sustain bar: near its line, or on its label.
+    fn on_sustain(&self, m: &Mapping, at: Point) -> bool {
+        let Some(x) = self.sustain_x() else {
+            return false;
+        };
+        let along = (at.x - m.x(x)).abs();
+        let bottom = m.top + m.height;
+        (along <= HIT_RADIUS && at.y <= bottom) || (along <= SUSTAIN_LABEL_HALF && at.y < m.top)
+    }
+
+    /// The handles of anchor `i` that shape a segment, on screen.
     fn handles(&self, m: &Mapping, i: usize) -> Vec<(Grab, Point, Point)> {
         let Some(a) = self.curve.anchors.get(i) else {
             return Vec::new();
@@ -325,18 +336,13 @@ impl CurveEditorView {
         let mut handles = Vec::new();
         if i > 0 {
             let h = a.in_handle;
-            let at = Point::new(
-                m.x(a.x + h.dx, self.after(i)),
-                m.y(f64::from(a.value + h.dy)),
-            );
-            handles.push((Grab::In(i), self.anchor(m, i, a), at));
+            let at = Point::new(m.x(a.x + h.dx), m.y(f64::from(a.value + h.dy)));
+            handles.push((Grab::In(i), self.anchor(m, a), at));
         }
         if i + 1 < self.curve.anchors.len() {
             let h = a.out_handle;
-            let after = self.curve.sustain.is_some_and(|s| i >= s);
-            let from = Point::new(m.x(a.x, after), m.y(f64::from(a.value)));
-            let at = Point::new(m.x(a.x + h.dx, after), m.y(f64::from(a.value + h.dy)));
-            handles.push((Grab::Out(i), from, at));
+            let at = Point::new(m.x(a.x + h.dx), m.y(f64::from(a.value + h.dy)));
+            handles.push((Grab::Out(i), self.anchor(m, a), at));
         }
         handles
     }
@@ -357,14 +363,13 @@ impl CurveEditorView {
             .anchors
             .iter()
             .enumerate()
-            .map(|(i, a)| (i, self.anchor(m, i, a).distance(at)))
+            .map(|(i, a)| (i, self.anchor(m, a).distance(at)))
             .filter(|(_, d)| *d <= HIT_RADIUS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| Grab::Anchor(i))
     }
 
-    /// The curve's outline: flat before its first anchor and after its last, Bézier between,
-    /// and flat across the sustain gap.
+    /// The curve's outline: flat before its first anchor and after its last, Bézier between.
     fn outline(&self, m: &Mapping) -> Path {
         let anchors = &self.curve.anchors;
         let right = m.left + m.width;
@@ -372,63 +377,52 @@ impl CurveEditorView {
             let (Some(first), Some(last)) = (anchors.first(), anchors.last()) else {
                 return;
             };
-            let start = self.anchor(m, 0, first);
+            let start = self.anchor(m, first);
             path.move_to(Point::new(m.left, start.y));
             path.line_to(start);
-            for (k, pair) in anchors.windows(2).enumerate() {
+            for pair in anchors.windows(2) {
                 let (a, b) = (&pair[0], &pair[1]);
-                let after = self.curve.sustain.is_some_and(|s| k >= s);
                 let p0 = (a.x, f64::from(a.value));
                 let p1 = (a.x + a.out_handle.dx, f64::from(a.value + a.out_handle.dy));
                 let p2 = (b.x + b.in_handle.dx, f64::from(b.value + b.in_handle.dy));
                 let p3 = (b.x, f64::from(b.value));
-                path.line_to(Point::new(m.x(p0.0, after), m.y(p0.1)));
+                path.line_to(Point::new(m.x(p0.0), m.y(p0.1)));
                 for step in 1..=SEGMENT_SAMPLES {
                     let t = step as f64 / SEGMENT_SAMPLES as f64;
                     let u = 1.0 - t;
                     let (c0, c1, c2, c3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
                     let x = c0 * p0.0 + c1 * p1.0 + c2 * p2.0 + c3 * p3.0;
                     let v = c0 * p0.1 + c1 * p1.1 + c2 * p2.1 + c3 * p3.1;
-                    path.line_to(Point::new(m.x(x, after), m.y(v)));
+                    path.line_to(Point::new(m.x(x), m.y(v)));
                 }
             }
-            let end = self.anchor(m, anchors.len() - 1, last);
-            let end = Point::new(m.x(last.x, m.sustain.is_some()), end.y);
+            let end = self.anchor(m, last);
             path.line_to(end);
             path.line_to(Point::new(right.max(end.x), end.y));
         })
     }
 
-    /// The sustain gap, hatched, if the curve holds.
-    fn draw_gap(&self, frame: &mut Frame, m: &Mapping, ink: Color) {
-        let Some(sustain) = m.sustain else {
+    /// The sustain bar, if the envelope holds: a thin line down the plot at the sustain anchor,
+    /// in the editor under a centred "sustain" label.
+    fn draw_sustain(&self, frame: &mut Frame, m: &Mapping) {
+        let Some(x) = self.sustain_x() else {
             return;
         };
-        let (x0, x1) = (m.x(sustain, false), m.x(sustain, true));
-        let bottom = m.top + m.height;
-        frame.fill_rectangle(
-            Point::new(x0, m.top),
-            Size::new(x1 - x0, m.height),
-            Color { a: 0.08, ..ink },
+        let px = m.x(x);
+        frame.stroke(
+            &Path::line(Point::new(px, m.top), Point::new(px, m.top + m.height)),
+            Stroke::default().with_color(CONTROL).with_width(1.0),
         );
-        let stroke = Stroke::default()
-            .with_color(Color { a: 0.35, ..ink })
-            .with_width(1.0);
-        // Lines rising to the right at 45°, clipped to the gap.
-        let mut start = x0 - m.height;
-        while start < x1 {
-            let t0 = (x0 - start).max(0.0);
-            let t1 = (x1 - start).min(m.height);
-            if t0 < t1 {
-                frame.stroke(
-                    &Path::line(
-                        Point::new(start + t0, bottom - t0),
-                        Point::new(start + t1, bottom - t1),
-                    ),
-                    stroke,
-                );
-            }
-            start += HATCH_STEP;
+        if self.editor {
+            frame.fill_text(Text {
+                content: SUSTAIN_LABEL.to_owned(),
+                position: Point::new(px, m.top / 2.0),
+                color: CONTROL,
+                size: (LABEL_SIZE + 2.0).into(),
+                align_x: iced::widget::text::Alignment::Center,
+                align_y: iced::alignment::Vertical::Center,
+                ..Text::default()
+            });
         }
     }
 
@@ -463,9 +457,7 @@ impl CurveEditorView {
         }
         let baseline = m.top + m.height + BOTTOM_GUTTER / 2.0 + 2.0;
         for (x, text) in x_marks(self.spec.role, m.extent) {
-            // A mark past the sustain anchor is drawn past the gap.
-            let after = m.sustain.is_some_and(|s| x > s);
-            let px = m.x(x, after);
+            let px = m.x(x);
             frame.stroke(
                 &Path::line(Point::new(px, m.top), Point::new(px, m.top + m.height)),
                 line,
@@ -554,10 +546,12 @@ impl Program<Message> for CurveEditorView {
             Event::Mouse(mouse::Event::CursorMoved { .. }) if self.dragging => {
                 // Anywhere in the window: a drag past the editor's edge clamps, not stops.
                 let at = cursor.position()? - Vector::new(bounds.x, bounds.y);
+                let SustainAt { x, near } = m.sustain_near(at.x);
                 Some(canvas::Action::publish(Message::Dialog(
                     DialogMessage::CurveMove {
-                        x: m.x_value(at.x),
+                        x,
                         value: m.value(at.y),
+                        near,
                         alt: state.modifiers.alt(),
                     },
                 )))
@@ -583,7 +577,7 @@ impl Program<Message> for CurveEditorView {
                     hit,
                     scale: m.scale_at(scale_x),
                     extent: self.extent,
-                    sustain: state.modifiers.command(),
+                    sustain: hit.is_none() && self.on_sustain(&m, at),
                 };
                 Some(
                     canvas::Action::publish(Message::Dialog(DialogMessage::CurvePress(press)))
@@ -614,7 +608,7 @@ impl Program<Message> for CurveEditorView {
         if self.editor {
             self.draw_axes(&mut frame, &m, t.text);
         }
-        self.draw_gap(&mut frame, &m, t.text);
+        self.draw_sustain(&mut frame, &m);
         let width = if self.editor { 2.0 } else { 1.5 };
         frame.stroke(
             &self.outline(&m),
@@ -625,7 +619,7 @@ impl Program<Message> for CurveEditorView {
         }
         let half = ANCHOR_SIZE / 2.0;
         for (i, a) in self.curve.anchors.iter().enumerate() {
-            let at = self.anchor(&m, i, a);
+            let at = self.anchor(&m, a);
             let corner = Point::new(at.x - half, at.y - half);
             let square = Size::new(ANCHOR_SIZE, ANCHOR_SIZE);
             if self.curve.sustain == Some(i) {
@@ -674,6 +668,7 @@ impl Program<Message> for CurveEditorView {
         match cursor.position_in(bounds) {
             _ if self.dragging => mouse::Interaction::Grabbing,
             Some(at) if self.hit(&m, at).is_some() => mouse::Interaction::Grab,
+            Some(at) if self.on_sustain(&m, at) => mouse::Interaction::ResizingHorizontally,
             Some(_) => mouse::Interaction::Crosshair,
             None => mouse::Interaction::default(),
         }
@@ -703,20 +698,19 @@ mod tests {
     }
 
     #[test]
-    fn test_mapping_round_trips_either_side_of_the_sustain_gap() -> TestResult {
+    fn test_mapping_round_trips_and_snaps_within_eight_pixels() -> TestResult {
         let spec = spec("synth", "amp envelope")?;
         let curve = InstrumentCurve::lines(&[(0.0, -96.0), (0.1, 0.0), (1.0, -96.0)], Some(1));
         let m = mapping(&spec, &curve);
         for x in [0.0, 0.05, 0.5, 1.2] {
-            let after = x > 0.1;
-            assert!((m.x_value(m.x(x, after)) - x).abs() < 1e-6, "{x}");
+            assert!((m.x_value(m.x(x)) - x).abs() < 1e-6, "{x}");
         }
-        // The gap holds the sustain anchor's time.
-        let (x0, x1) = (m.x(0.1, false), m.x(0.1, true));
-        assert!((x1 - x0 - EDITOR_GAP).abs() < 1e-4);
-        assert_eq!(m.x_value((x0 + x1) / 2.0), 0.1);
+        // The snap window spans eight pixels either side.
+        let SustainAt { near, .. } = m.sustain_at(0.1);
+        assert!((m.x(near.0) - (m.x(0.1) - SUSTAIN_SNAP)).abs() < 1e-3);
+        assert!((m.x(near.1) - (m.x(0.1) + SUSTAIN_SNAP)).abs() < 1e-3);
         // The axis ends at the extent, the plot's right edge.
-        assert!((m.x(m.extent, true) - (m.left + m.width)).abs() < 1e-3);
+        assert!((m.x(m.extent) - (m.left + m.width)).abs() < 1e-3);
         assert!((m.value(m.y(-30.0)) - -30.0).abs() < 1e-3);
         Ok(())
     }
@@ -766,16 +760,19 @@ mod tests {
             editor: true,
         };
         let m = view.mapping(Size::new(600.0, EDITOR_HEIGHT));
-        let release = view.anchor(&m, 2, &curve.anchors[2]);
+        let release = view.anchor(&m, &curve.anchors[2]);
         assert_eq!(view.hit(&m, release), Some(Grab::Anchor(2)));
         assert_eq!(view.hit(&m, Point::new(release.x - 40.0, 0.0)), None);
         view.selected = Some(1);
         let handles = view.handles(&m, 1);
         let (grab, _, at) = handles.last().ok_or("no handles")?;
         assert_eq!(*grab, Grab::Out(1));
-        // The sustain anchor's out-handle lies past the gap.
-        assert!(at.x > m.x(0.1, true));
         assert_eq!(view.hit(&m, *at), Some(Grab::Out(1)));
+        // The sustain bar is caught along its line and on its label, not off it.
+        let bar = m.x(0.1);
+        assert!(view.on_sustain(&m, Point::new(bar + 3.0, m.top + m.height - 10.0)));
+        assert!(view.on_sustain(&m, Point::new(bar - 15.0, m.top / 2.0)));
+        assert!(!view.on_sustain(&m, Point::new(bar + 30.0, m.top + 50.0)));
         Ok(())
     }
 }

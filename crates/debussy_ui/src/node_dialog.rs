@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use project_model::{Edit, InstrumentCurve, NodeId, NodeKind, SampleZone, State};
 
-use crate::curve_editing::{CurveEditing, CurvePress};
+use crate::curve_editing::{CurveEditing, CurvePress, SustainAt};
 use crate::effect_panel;
 use crate::mixer_strip::{MixerFocus, toggled};
 use crate::node_parameters::{Live, NodeParameters, ParameterCatalog};
@@ -106,6 +106,9 @@ pub enum DialogMessage {
     CloseCurve,
     /// The curve editor's "Reset": the curve goes back to its kind's default, as one undo step.
     ResetCurve,
+    /// The curve editor's "Enable Sustain": the envelope holds at `Some` place, or nowhere, as
+    /// one undo step.
+    SetSustain(Option<SustainAt>),
     /// A press in the curve editor.
     CurvePress(CurvePress),
     /// The pointer, dragging from a curve editor press, is at `x` and `value`; `alt` breaks a
@@ -115,6 +118,9 @@ pub enum DialogMessage {
         x: f64,
         /// Where, on its value axis.
         value: f32,
+        /// The x within snap distance of `x`, lowest first, where a dragged sustain bar snaps to
+        /// an anchor.
+        near: (f64, f64),
         /// Whether ⌥ is held.
         alt: bool,
     },
@@ -294,12 +300,21 @@ impl NodeDialog {
                 Some(editing) => editing.reset(cx.state),
                 None => Vec::new(),
             },
+            DialogMessage::SetSustain(at) => match self.editing(cx) {
+                Some(editing) => editing.set_sustain(cx.state, at),
+                None => Vec::new(),
+            },
             DialogMessage::CurvePress(press) => match self.editing(cx) {
                 Some(editing) => editing.press(cx.state, &press),
                 None => Vec::new(),
             },
-            DialogMessage::CurveMove { x, value, alt } => match self.editing(cx) {
-                Some(editing) => editing.drag_to(cx.state, x, value, alt),
+            DialogMessage::CurveMove {
+                x,
+                value,
+                near,
+                alt,
+            } => match self.editing(cx) {
+                Some(editing) => editing.drag_to(cx.state, x, value, near, alt),
                 None => Vec::new(),
             },
             DialogMessage::CurveRelease => match self.curve.as_mut() {
@@ -913,6 +928,7 @@ mod tests {
         let live = f.send(DialogMessage::CurveMove {
             x: at.x + 0.2,
             value: at.value,
+            near: (at.x + 0.2, at.x + 0.2),
             alt: false,
         });
         assert!(matches!(live.as_slice(), [Command::DrawLive { .. }]));

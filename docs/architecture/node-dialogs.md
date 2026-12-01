@@ -75,12 +75,18 @@ own, else at its row's end. A tile press replaces the scrolling body with the ed
 window's width and 300 pixels tall, under a heading with "Reset" (the kind's default, one step)
 and × (back to the controls); the display above shows a dragged curve once the drag ends. An envelope's
 time axis spaces `ln(1 + t / 10 ms)` evenly from 0 to 1.5 times its last anchor's time, at
-least 0.5 s, fixed during a drag; its sustain anchor is hollow and followed by a 28-pixel
-hatched gap where the note holds. A keyboard curve's axis is notes 0–127, labelled at every
-other C. A press off an anchor adds one, with horizontal handles a third of the way to each
-neighbour; a drag moves an anchor or the selected anchor's handle, the opposite handle turning
-with it unless ⌥ is held; Delete or Backspace removes the selected anchor; ⌘-press on an anchor
-sets the sustain there or clears it. An envelope's first anchor stays at 0 s and cannot be
+least 0.5 s, fixed during a drag; its sustain anchor is hollow, with a thin vertical sustain bar
+through it labelled "sustain" at the top (a tile draws the bar unlabelled). A keyboard curve's
+axis is notes 0–127, labelled at every other C. A press off an anchor adds one, with horizontal
+handles a third of the way to each neighbour; a drag moves an anchor or the selected anchor's
+handle, the opposite handle turning with it unless ⌥ is held; Delete or Backspace removes the
+selected anchor. A drag of the sustain bar (anchors and handles catch a press first) moves the
+sustain to the anchor within 8 pixels along x, the nearest if several, else to a new anchor
+splitting the segment there without changing the curve's shape, worked out from the curve as the
+drag began. An envelope editor's heading has an "Enable Sustain" toggle, before "Reset": off
+clears the sustain and keeps its anchor; on restores it by the same rule at the time it was
+turned off while the editor stayed open, else at the default curve's sustain time
+([ADR-0185](../adrs/0185-an-envelope-s-sustain-is-a-draggable-bar-toggled.md)). An envelope's first anchor stays at 0 s and cannot be
 removed, nor can a curve's only anchor. A dragged handle that would reach past its neighbour, or a handle
 facing a dragged anchor that would break its segment, is shortened along its direction; a
 gesture that would still make an invalid curve is refused. Edits are allowed while playing; a drag is handed to the running node unrecorded, only its

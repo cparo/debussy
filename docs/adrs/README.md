@@ -208,4 +208,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0182](0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md) | Synth envelopes and FM key scaling are drawn Bézier curves with one sustain anchor, baked off the audio thread | Accepted | [Curve envelopes](../architecture/instruments.md#curve-envelopes) |
 | [ADR-0183](0183-an-instrument-s-curves-are-edited-from-tiles-in.md) | An instrument's curves are edited from tiles in its group strips in a large editor that replaces the dialog's controls | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
 | [ADR-0184](0184-a-node-dialog-s-parameter-controls-are-drawn-in.md) | A node dialog's parameter controls are drawn in the control colour | Accepted | [Layout](../architecture/user-interface.md#layout) |
+| [ADR-0185](0185-an-envelope-s-sustain-is-a-draggable-bar-toggled.md) | An envelope's sustain is a draggable bar toggled from the curve editor's heading | Accepted | [Curve editor](../architecture/node-dialogs.md#curve-editor) |
 
