@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use instruments::{CurveSpec, InstrumentCurve};
+use instruments::{CurveRole, CurveSpec, InstrumentCurve};
 use project_model::{Edit, NodeId, NodeKind, State};
 
 use crate::curve_edit::Side;
@@ -27,15 +27,34 @@ pub struct CurvePress {
     pub scale: (f64, f64),
     /// The x the editor shows across its width, kept while a drag lasts.
     pub extent: f64,
-    /// Whether ⌘ was held: a press on an anchor sets or clears the sustain there.
+    /// Whether it caught the sustain bar, and no anchor or handle: a drag moves the sustain.
     pub sustain: bool,
+}
+
+/// Where the sustain goes: an x and, around it, the x within the editor's snap distance, an
+/// anchor in which takes the sustain instead of a new one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SustainAt {
+    /// The x: seconds.
+    pub x: f64,
+    /// The x within snap distance of it, lowest first.
+    pub near: (f64, f64),
+}
+
+/// What a drag moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Dragged {
+    /// An anchor or handle.
+    Point(Grab),
+    /// The sustain bar.
+    Sustain,
 }
 
 /// A drag of an anchor or handle, not yet recorded.
 #[derive(Debug, Clone, PartialEq)]
 struct CurveDrag {
     /// What was grabbed.
-    grab: Grab,
+    grab: Dragged,
     /// Where the press was: an x and a value.
     press: (f64, f32),
     /// The editor's pixels per unit of x and of value at the grab.
@@ -59,6 +78,8 @@ pub(crate) struct CurveEditing {
     selected: Option<usize>,
     /// The drag under way.
     drag: Option<CurveDrag>,
+    /// Where the sustain was when last turned off, for turning it back on.
+    restore: Option<f64>,
 }
 
 /// The kind and curves of instrument `node` in `state`.
@@ -87,6 +108,7 @@ impl CurveEditing {
             name,
             selected: None,
             drag: None,
+            restore: None,
         })
     }
 
@@ -143,23 +165,27 @@ impl CurveEditing {
         })
     }
 
-    /// A press: ⌘ on an anchor sets or clears the sustain there; on an anchor or handle, selects
-    /// it and starts dragging it; elsewhere adds an anchor there and selects it.
+    /// A press: on an anchor or handle, selects it and starts dragging it; on the sustain bar,
+    /// starts dragging the sustain, selecting nothing; elsewhere adds an anchor there and selects
+    /// it.
     pub(crate) fn press(&mut self, state: &State, press: &CurvePress) -> Vec<Command> {
         let Some((spec, curve)) = self.curve(state) else {
             return Vec::new();
         };
-        match press.hit {
-            Some(Grab::Anchor(i)) if press.sustain => {
-                self.selected = Some(i);
-                edit::toggle_sustain(&spec, &curve, i)
-                    .map(|next| self.set(Some(next)))
-                    .into_iter()
-                    .collect()
-            }
+        let grab = match press.hit {
             Some(grab) => {
                 let (Grab::Anchor(i) | Grab::In(i) | Grab::Out(i)) = grab;
                 self.selected = Some(i);
+                Some(Dragged::Point(grab))
+            }
+            None if press.sustain && curve.sustain.is_some() => {
+                self.selected = None;
+                Some(Dragged::Sustain)
+            }
+            None => None,
+        };
+        match grab {
+            Some(grab) => {
                 self.drag = Some(CurveDrag {
                     grab,
                     press: (press.x, press.value),
@@ -180,11 +206,20 @@ impl CurveEditing {
         }
     }
 
-    /// The pointer, dragging from a press, is at `x` and `value`: the grabbed anchor or handle
-    /// moves by as much as the pointer has, `alt` breaking a handle's link, and the node plays
-    /// the new shape. A shape that is not a valid curve is ignored, so the drag stays at its last
-    /// valid place.
-    pub(crate) fn drag_to(&mut self, state: &State, x: f64, value: f32, alt: bool) -> Vec<Command> {
+    /// The pointer, dragging from a press, is at `x` and `value`, with `near` the x within snap
+    /// distance of it: the grabbed anchor or handle moves by as much as the pointer has, a handle
+    /// alone unless `alt` links the opposite one to turn with it; the sustain bar moves to the anchor in `near`, else to a new
+    /// anchor at `x` that keeps the curve's shape ([`edit::hold_at`]), worked out afresh from the
+    /// curve as the drag began so the bar leaves no anchors behind. The node plays the new shape.
+    /// A shape that is not a valid curve is ignored, so the drag stays at its last valid place.
+    pub(crate) fn drag_to(
+        &mut self,
+        state: &State,
+        x: f64,
+        value: f32,
+        near: (f64, f64),
+        alt: bool,
+    ) -> Vec<Command> {
         let Some((kind, stored)) = instrument(state, self.node) else {
             return Vec::new();
         };
@@ -197,17 +232,18 @@ impl CurveEditing {
         let (dx, dy) = (x - drag.press.0, value - drag.press.1);
         let origin = &drag.origin;
         let moved = match drag.grab {
-            Grab::Anchor(i) => origin
+            Dragged::Sustain => edit::hold_at(&spec, origin, x, near),
+            Dragged::Point(Grab::Anchor(i)) => origin
                 .anchors
                 .get(i)
                 .and_then(|a| edit::move_anchor(&spec, origin, i, a.x + dx, a.value + dy)),
-            Grab::In(i) | Grab::Out(i) => origin.anchors.get(i).and_then(|a| {
+            Dragged::Point(Grab::In(i) | Grab::Out(i)) => origin.anchors.get(i).and_then(|a| {
                 let (side, handle) = match drag.grab {
-                    Grab::In(_) => (Side::In, a.in_handle),
+                    Dragged::Point(Grab::In(_)) => (Side::In, a.in_handle),
                     _ => (Side::Out, a.out_handle),
                 };
                 let offset = (handle.dx + dx, handle.dy + dy);
-                edit::move_handle(&spec, origin, i, side, offset, !alt, drag.scale)
+                edit::move_handle(&spec, origin, i, side, offset, alt, drag.scale)
             }),
         };
         match moved {
@@ -227,6 +263,47 @@ impl CurveEditing {
     pub(crate) fn release(&mut self) -> Vec<Command> {
         match self.drag.take() {
             Some(drag) if drag.live != drag.origin => vec![self.set(Some(drag.live))],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Where turning the sustain on puts it: where it was when last turned off, else where the
+    /// default curve holds, else at the last anchor. `None` for a keyboard curve.
+    pub(crate) fn restore_x(&self, spec: &CurveSpec, curve: &InstrumentCurve) -> Option<f64> {
+        if spec.role != CurveRole::Envelope {
+            return None;
+        }
+        let default = spec
+            .default
+            .sustain
+            .and_then(|s| spec.default.anchors.get(s))
+            .map(|a| a.x);
+        self.restore
+            .or(default)
+            .or_else(|| curve.anchors.last().map(|a| a.x))
+    }
+
+    /// Turns the sustain on at `at` ([`edit::hold_at`]), or off (`None`), as one step. Turning it
+    /// off keeps its anchor and remembers where it was.
+    pub(crate) fn set_sustain(&mut self, state: &State, at: Option<SustainAt>) -> Vec<Command> {
+        let Some((spec, curve)) = self.curve(state) else {
+            return Vec::new();
+        };
+        self.drag = None;
+        let next = match at {
+            Some(at) => {
+                // A new anchor may shift the selected one's index.
+                self.selected = None;
+                edit::hold_at(&spec, &curve, at.x, at.near)
+            }
+            None => {
+                let held = curve.sustain.and_then(|s| curve.anchors.get(s));
+                self.restore = held.map(|a| a.x).or(self.restore);
+                Some(edit::release_hold(&curve))
+            }
+        };
+        match next {
+            Some(next) if next != curve => vec![self.set(Some(next))],
             _ => Vec::new(),
         }
     }
@@ -335,7 +412,7 @@ mod tests {
         assert_eq!(editing.press(session.state(), &grab), []);
         assert!(editing.is_dragging());
         assert_eq!(editing.drag_extent(), Some(1.0));
-        let live = editing.drag_to(session.state(), at.x + 0.5, at.value, false);
+        let live = editing.drag_to(session.state(), at.x + 0.5, at.value, (0.0, 0.0), false);
         let Some(Command::DrawLive { node: to, curves }) = live.first() else {
             return Err("no live draw".into());
         };
@@ -361,22 +438,93 @@ mod tests {
     }
 
     #[test]
-    fn test_command_press_toggles_sustain_and_reset_restores_the_default() -> TestResult {
+    fn test_handle_drags_move_one_handle_unless_alt_links_them() -> TestResult {
+        let (session, node) = synth()?;
+        let (_, before) = CurveEditing::open(session.state(), node, "amp envelope".to_owned())
+            .and_then(|e| e.curve(session.state()))
+            .ok_or("no curve")?;
+        // The decay anchor has both handles shaping segments.
+        let i = 2;
+        let out = before.anchors[i].out_handle;
+        let drag = |alt: bool| -> Result<InstrumentCurve, Box<dyn std::error::Error>> {
+            let mut editing = CurveEditing::open(session.state(), node, "amp envelope".to_owned())
+                .ok_or("none")?;
+            editing.press(session.state(), &press(0.0, 0.0, Some(Grab::Out(i))));
+            editing.drag_to(session.state(), out.dx / 2.0, -6.0, (0.0, 0.0), alt);
+            Ok(editing.curve(session.state()).ok_or("no curve")?.1)
+        };
+        let alone = drag(false)?;
+        assert_ne!(alone.anchors[i].out_handle, out);
+        assert_eq!(alone.anchors[i].in_handle, before.anchors[i].in_handle);
+        let linked = drag(true)?;
+        assert_ne!(linked.anchors[i].in_handle, before.anchors[i].in_handle);
+        Ok(())
+    }
+
+    #[test]
+    fn test_sustain_bar_drags_snap_or_add_and_leave_nothing_behind() -> TestResult {
+        let (mut session, node) = synth()?;
+        let mut editing =
+            CurveEditing::open(session.state(), node, "amp envelope".to_owned()).ok_or("none")?;
+        let (_, before) = editing.curve(session.state()).ok_or("no curve")?;
+        let sustain = before.sustain.ok_or("no sustain")?;
+        let bar = CurvePress {
+            sustain: true,
+            ..press(before.anchors[sustain].x, 0.0, None)
+        };
+        assert_eq!(editing.press(session.state(), &bar), []);
+        assert!(editing.is_dragging());
+        // Off every anchor: a new one holds; then near the last: it holds, the new one gone.
+        let last = before.anchors.len() - 1;
+        let free = (before.anchors[last].x + before.anchors[sustain].x) / 2.0;
+        editing.drag_to(session.state(), free, 0.0, (free, free), false);
+        let (_, live) = editing.curve(session.state()).ok_or("no curve")?;
+        assert_eq!(live.anchors.len(), before.anchors.len() + 1);
+        assert_eq!(live.sustain.map(|s| live.anchors[s].x), Some(free));
+        let end = before.anchors[last].x;
+        editing.drag_to(session.state(), end + 0.01, 0.0, (end, end + 0.02), false);
+        let recorded = editing.release();
+        apply(&mut session, recorded)?;
+        let (_, after) = editing.curve(session.state()).ok_or("no curve")?;
+        assert_eq!(after.anchors, before.anchors);
+        assert_eq!(after.sustain, Some(last));
+        Ok(())
+    }
+
+    #[test]
+    fn test_set_sustain_off_keeps_the_anchor_and_on_restores_it() -> TestResult {
         let (mut session, node) = synth()?;
         let mut editing =
             CurveEditing::open(session.state(), node, "amp envelope".to_owned()).ok_or("none")?;
         let (spec, before) = editing.curve(session.state()).ok_or("no curve")?;
-        let sustain = before.sustain.ok_or("no sustain")?;
-        let toggle = CurvePress {
-            sustain: true,
-            ..press(0.0, 0.0, Some(Grab::Anchor(sustain)))
-        };
-        let commands = editing.press(session.state(), &toggle);
+        let commands = editing.set_sustain(session.state(), None);
         apply(&mut session, commands)?;
+        let (_, off) = editing.curve(session.state()).ok_or("no curve")?;
         assert_eq!(
-            editing.curve(session.state()).ok_or("no curve")?.1.sustain,
-            None
+            (off.anchors.clone(), off.sustain),
+            (before.anchors.clone(), None)
         );
+        let x = editing.restore_x(&spec, &off).ok_or("no restore")?;
+        let commands = editing.set_sustain(
+            session.state(),
+            Some(SustainAt {
+                x: x + 1e-4,
+                near: (x - 0.01, x + 0.01),
+            }),
+        );
+        apply(&mut session, commands)?;
+        assert_eq!(editing.curve(session.state()).ok_or("no curve")?.1, before);
+        Ok(())
+    }
+
+    #[test]
+    fn test_reset_restores_the_default() -> TestResult {
+        let (mut session, node) = synth()?;
+        let mut editing =
+            CurveEditing::open(session.state(), node, "amp envelope".to_owned()).ok_or("none")?;
+        let (spec, _) = editing.curve(session.state()).ok_or("no curve")?;
+        let commands = editing.set_sustain(session.state(), None);
+        apply(&mut session, commands)?;
         let commands = editing.reset(session.state());
         apply(&mut session, commands)?;
         assert_eq!(
