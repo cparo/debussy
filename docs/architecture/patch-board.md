@@ -20,7 +20,9 @@ its pane, is never narrower than its pane, and does not zoom.
   ([ADR-0159](../adrs/0159-the-patch-board-is-drawn-at-two-thirds-size-node.md)).
 - Node inputs are on the left and outputs on the right; a node's first and last ports sit 8
   pixels in from its top and bottom edges, its height follows from its taller side, and its title
-  is centred level with its first port. A mixer has a mono input per channel and a stereo output; a bus or
+  is centred level with its first port. The title is drawn one word per line below that, a MIDI
+  output's port name on one line, and a node grows by a line's height for each line past the
+  first when its ports do not already make it taller ([ADR-0181](../adrs/0181-a-node-s-title-on-the-patch-board-puts-each-word.md)). A mixer has a mono input per channel and a stereo output; a bus or
   feedback delay one port of its layout each way; an effect is drawn with one stereo port each way. A node's curve
   ports, one per assigned parameter, are spread along its bottom edge in port order, lavender
   with the port's number inside, and not counted in its height

@@ -25,6 +25,8 @@ use crate::wire_edit::{self, Grip, Segment};
 const SCALE: f32 = 0.67;
 /// The size of a node's title and the output labels.
 const TITLE_TEXT: f32 = 18.0 * SCALE;
+/// The height of one line of a node's title: the canvas text's default line height.
+const TITLE_LINE: f32 = TITLE_TEXT * 1.2;
 /// The size of a curve port's number.
 const PORT_TEXT: f32 = 11.0 * SCALE;
 
@@ -83,7 +85,7 @@ pub struct Pin {
 pub struct NodeBox {
     /// The node.
     pub id: NodeId,
-    /// Its title.
+    /// Its title as drawn: one word per line ([`board_label`]).
     pub title: String,
     /// Where it is on the board.
     pub rect: Rectangle,
@@ -154,6 +156,25 @@ pub fn title(kind: &NodeKind) -> String {
         NodeKind::MidiOut { name, .. } if !name.is_empty() => format!("MIDI Out: {name}"),
         NodeKind::MidiOut { .. } => "MIDI Out".to_owned(),
     }
+}
+
+/// A node's title as the board draws it: one word per line, except a MIDI output's port name,
+/// which keeps its own line whole.
+fn board_label(kind: &NodeKind) -> String {
+    match kind {
+        NodeKind::MidiOut { name, .. } if !name.is_empty() => format!("MIDI\nOut:\n{name}"),
+        _ => title(kind)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// The height of a node with `slots` ports on its taller side and a title of `lines` lines:
+/// tall enough for both, each title line past the first adding a line's height.
+fn box_height(slots: usize, lines: usize) -> f32 {
+    let title = node_height(1) + TITLE_LINE * lines.saturating_sub(1) as f32;
+    node_height(slots).max(title)
 }
 
 /// The sides of a port of `layout`: one pin for mono, left above right for stereo.
@@ -441,7 +462,8 @@ pub fn layout(
             let inputs = pins_of(Endpoint::Node(node.id), false, &inputs);
             let curve_ports = curve_port_pins(node);
             let outputs = pins_of(Endpoint::Node(node.id), true, &outputs);
-            let height = node_height(inputs.len().max(outputs.len()));
+            let label = board_label(&node.kind);
+            let height = box_height(inputs.len().max(outputs.len()), label.lines().count());
             // A node the user placed stays there; the rest stack down their column.
             let (x, y) = match node.position {
                 Some(p) => (p.x.max(0.0), p.y.max(0.0)),
@@ -471,7 +493,7 @@ pub fn layout(
             }
             nodes.push(NodeBox {
                 id: node.id,
-                title: title(&node.kind),
+                title: label,
                 rect: Rectangle::new(Point::new(x, y), Size::new(NODE_WIDTH, height)),
             });
         }
@@ -956,9 +978,13 @@ impl Program<Message> for BoardView {
                         .with_color(selected),
                 );
             }
+            // The first line sits level with the first port; any others follow below it.
             frame.fill_text(Text {
                 content: node.title.clone(),
-                position: Point::new(node.rect.center_x(), node.rect.y + FIRST_PORT),
+                position: Point::new(
+                    node.rect.center_x(),
+                    node.rect.y + FIRST_PORT - TITLE_LINE / 2.0,
+                ),
                 color: if self.missing.contains(&node.id) {
                     t.text.scale_alpha(0.45)
                 } else {
@@ -966,7 +992,7 @@ impl Program<Message> for BoardView {
                 },
                 size: TITLE_TEXT.into(),
                 align_x: iced::alignment::Horizontal::Center.into(),
-                align_y: iced::alignment::Vertical::Center,
+                align_y: iced::alignment::Vertical::Top,
                 ..Text::default()
             });
         }
@@ -1715,5 +1741,31 @@ mod tests {
         );
         assert!(board.size.height > 500.0);
         Ok(())
+    }
+
+    #[test]
+    fn test_board_label_puts_each_word_on_its_own_line() {
+        let synth = NodeKind::Instrument {
+            kind: "synth".to_owned(),
+            parameters: BTreeMap::new(),
+            zones: Vec::new(),
+        };
+        assert_eq!(board_label(&synth), "Subtractive\nSynth");
+        assert_eq!(board_label(&NodeKind::Bus(Layout::Stereo)), "Bus");
+        let out = |name: &str| NodeKind::MidiOut {
+            port: String::new(),
+            name: name.to_owned(),
+        };
+        assert_eq!(board_label(&out("")), "MIDI\nOut");
+        // A port's name keeps its line whole.
+        assert_eq!(board_label(&out("IAC Bus 1")), "MIDI\nOut:\nIAC Bus 1");
+    }
+
+    #[test]
+    fn test_box_height_grows_for_each_title_line_past_the_first() {
+        assert_eq!(box_height(1, 1), node_height(1));
+        assert_eq!(box_height(1, 3), node_height(1) + 2.0 * TITLE_LINE);
+        // Ports taller than the title decide.
+        assert_eq!(box_height(4, 2), node_height(4));
     }
 }

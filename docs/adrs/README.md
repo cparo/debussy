@@ -204,4 +204,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0178](0178-delete-or-backspace-deletes-a-selected-node-node.md) | Delete or Backspace deletes a selected node; node dialogs have no Delete button | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
 | [ADR-0179](0179-a-node-dialog-s-display-stays-fixed-above-its.md) | A node dialog's display stays fixed above its scrolling controls, under a black line | Accepted | [Node dialogs](../architecture/node-dialogs.md#node-dialogs) |
 | [ADR-0180](0180-synthesizer-instruments-are-named-by-their-kind-of.md) | Synthesizer instruments are named by their kind of synthesis: FM Synth and Subtractive Synth | Accepted | [Subtractive Synth](../architecture/instruments.md#subtractive-synth) |
+| [ADR-0181](0181-a-node-s-title-on-the-patch-board-puts-each-word.md) | A node's title on the patch board puts each word on its own line | Accepted | [Patch Board](../architecture/patch-board.md#patch-board) |
 
