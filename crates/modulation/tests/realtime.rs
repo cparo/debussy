@@ -60,3 +60,50 @@ fn test_curve_reads_without_allocating() -> Result<(), modulation::CurveError> {
     assert!(total.is_finite());
     Ok(())
 }
+
+#[test]
+fn test_curve_player_runs_without_allocating() -> Result<(), modulation::InstrumentCurveError> {
+    use modulation::{
+        Anchor, AnchorHandle, BakedEnvelope, CurvePlayer, EnvelopeCurve, KeyCurve, KeyTable,
+        ValueRange,
+    };
+    let h = AnchorHandle::new;
+    let range = ValueRange::new(-96.0, 0.0);
+    let curve = EnvelopeCurve::new(
+        vec![
+            Anchor::new(0.0, -96.0).with_handles(h(0.0, 0.0), h(0.0, 60.0)),
+            Anchor::new(0.01, 0.0),
+            Anchor::new(0.2, -12.0),
+            Anchor::new(0.5, -96.0).with_handles(h(-0.2, 0.0), h(0.0, 0.0)),
+        ],
+        Some(2),
+        range,
+    )?;
+    let one_shot = EnvelopeCurve::new(curve.anchors().to_vec(), None, range)?;
+    let (held, other) = (BakedEnvelope::new(&curve), BakedEnvelope::new(&one_shot));
+    let keys = KeyTable::new(&KeyCurve::new(
+        vec![Anchor::new(0.0, -3.0), Anchor::new(127.0, 3.0)],
+        ValueRange::new(-3.0, 3.0),
+    )?);
+    let mut player = CurvePlayer::new();
+    let total = assert_realtime(|| {
+        player.set_sample_rate(48_000.0);
+        player.reset(&held);
+        let mut total = 0.0_f32;
+        for note in 0..128_u8 {
+            player.set_rate_scale(2_f32.powf(keys.value_at(f32::from(note))));
+            player.gate_on(&held);
+            for i in 0..2_000 {
+                if i == 1_000 {
+                    player.gate_off(&held);
+                }
+                // The table is replaced while playing, as a live edit does.
+                let table = if i % 300 < 150 { &held } else { &other };
+                total += player.next_value(table);
+            }
+        }
+        total
+    });
+    assert!(total.is_finite());
+    Ok(())
+}

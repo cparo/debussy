@@ -99,3 +99,34 @@ that is not finite writes the input alone. Through-zero flanging is not built.
 Presets: Jet (0.1 Hz, 2 ms, 90 % depth, 70 % feedback), Metallic (0.5 Hz, 0.5 ms, 50 % depth,
 −85 % feedback)
 ([ADR-0120](../adrs/0120-chorus-and-flanger-are-lfo-modulated-delays-read.md)).
+
+## Instrument curves
+
+`modulation::EnvelopeCurve` and `modulation::KeyCurve`, the curves instruments draw
+(`docs/architecture/instruments.md` "Curve envelopes").
+
+- **Curves.** 1 to 64 anchors (`MAX_ANCHORS`), each an x (`f64`), a value in the curve's
+  `ValueRange` and an in- and out-handle offset; consecutive anchors form cubic Bézier segments,
+  each a function of x by the rule of `docs/architecture/automation.md` "Curves". Anchor x
+  strictly increases: no coincident anchors, no value steps. An envelope's x is seconds, its first
+  anchor at 0 and none after 180 s; a key curve's x is note 0 to 127. Values read between anchors
+  are clamped to the range; before the first anchor a curve is the first value, after the last the
+  last.
+- **Sustain.** An envelope has at most one sustain anchor. Without one it is one-shot: a gate-on
+  plays it to the end and gate-off does nothing. With one, a gate-on plays up to the sustain anchor
+  and holds there; a gate-off from the attack or the hold plays from the sustain anchor to the end.
+- **Glide.** A gate-on, and a gate-off before the end, start their part with an offset of the
+  level the player had minus the part's start value, fading linearly to 0 over the part's glide:
+  its first segment's length, at least 1 ms (`MIN_GLIDE_SECONDS`); 1 ms for a part with no
+  segment.
+- **Baking.** Off the audio thread, `BakedEnvelope::new` flattens each segment by halving it in
+  curve parameter, at most 10 times, until the chord is within 10⁻⁴ of the range's width of the
+  curve at a quarter, half and three quarters of each piece; every anchor is a point. A table of
+  more than 4096 points is flattened again at twice the tolerance until it fits. `KeyTable::new`
+  samples a key curve at the 128 whole notes and reads fractional notes linearly; a NaN note is 0.
+- **Playing.** `CurvePlayer` advances by the rate scale (1/64 to 64) over the sample rate per
+  sample and interpolates the table, which each call passes in, so a replaced table takes effect
+  at the player's place in time. If the table loses its sustain anchor while held, the player plays
+  on. It allocates nothing.
+
+The design follows [ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md).

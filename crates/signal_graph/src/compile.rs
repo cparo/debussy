@@ -163,6 +163,8 @@ pub(crate) fn compile(
             outputs: blocks(&entry.outputs)?,
             feeds: Vec::new(),
             carry_from: live.iter().position(|&live_id| live_id == id),
+            data: None,
+            returned: None,
         });
     }
     for ((&(from, to), connection), &closes) in edges
@@ -231,14 +233,28 @@ pub(crate) fn compile(
         })
         .collect();
 
-    // Nothing above can fail once nodes start moving, so none is lost.
+    // Nothing above can fail once nodes start moving, so none is lost. A node moving in for the
+    // first time takes pending data here, off the real-time thread; one carried over takes it from
+    // its slot when the plan is swapped in.
     for (slot, entry) in slots.iter_mut().zip(nodes.values_mut()) {
+        let data = match entry.data_pending {
+            true => entry.data.clone(),
+            false => None,
+        };
+        entry.data_pending = false;
         if let (Kind::Node(target), EntryKind::Processor(pending)) =
             (&mut slot.kind, &mut entry.kind)
-            && pending.is_some()
         {
-            *target = pending.take();
-            slot.carry_from = None;
+            match pending.take() {
+                Some(mut node) => {
+                    if let Some(data) = data {
+                        drop(node.set_data(data));
+                    }
+                    *target = Some(node);
+                    slot.carry_from = None;
+                }
+                None => slot.data = data,
+            }
         }
     }
     Ok(Plan::new(

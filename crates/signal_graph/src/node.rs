@@ -1,6 +1,8 @@
 //! The node interface: what a processor declares and how it is run
 //! (`docs/architecture/signal-graph.md` "Effect nodes").
 
+use std::any::Any;
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use midi::{Event, Message};
@@ -8,6 +10,11 @@ use midi::{Event, Message};
 use crate::buffers::{PortBuffer, count_overflow, frame};
 use crate::param::Parameter;
 use crate::types::Port;
+
+/// Data a node takes whole, such as baked envelope tables, set with `Graph::set_node_data` and
+/// handed to the running node without replacing it (`docs/architecture/signal-graph.md`
+/// "Node data"). The node downcasts it to the type it expects.
+pub type NodeData = Arc<dyn Any + Send + Sync>;
 
 /// A processor in the graph. Built-in effects implement it, and a third-party plugin wrapper
 /// could: nothing here assumes the node is built in.
@@ -17,8 +24,8 @@ use crate::types::Port;
 /// [`Node::outputs`] and [`Node::latency`], once each, off the real-time thread, when the node is
 /// added; between the first two it may set parameter values (see `Graph::replace_node`). The
 /// answers are fixed for as long as the node is in the graph. A node whose ports, latency or
-/// parameters must change is replaced with `Graph::replace_node`. Only [`Node::process`] and
-/// [`Node::reset`] run on the real-time thread, and they must not allocate, free, lock, block or
+/// parameters must change is replaced with `Graph::replace_node`. Only [`Node::process`],
+/// [`Node::reset`] and [`Node::set_data`] run on the real-time thread, and they must not allocate, free, lock, block or
 /// do I/O (`docs/architecture/engine.md` "Real-time thread").
 pub trait Node: Send {
     /// The input ports, in order.
@@ -60,6 +67,16 @@ pub trait Node: Send {
     /// real-time thread when the transport stops or pauses (`docs/architecture/engine.md`
     /// "Transport"). A node that holds no past input need not implement it.
     fn reset(&mut self) {}
+
+    /// Takes `data`, set with `Graph::set_node_data`, and returns the data it replaces, or
+    /// `data` itself if it does not take it (the default), for the graph to drop off the
+    /// real-time thread. Called off the real-time thread for a node not yet running, and on it,
+    /// between blocks, for a running one: it must not allocate, free, lock, block or do I/O, so it
+    /// keeps the data (downcast with `Arc::downcast`) and gives the old data back rather than
+    /// dropping it.
+    fn set_data(&mut self, data: NodeData) -> Option<NodeData> {
+        Some(data)
+    }
 
     /// Processes [`Outputs::frames`] frames: reads `inputs`, overwrites every sample of every
     /// audio output, and sends the stretch's events from its event outputs, which start each
