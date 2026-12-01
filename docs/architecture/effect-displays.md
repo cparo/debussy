@@ -4,7 +4,7 @@
 
 An effect's or instrument's dialog shows a display area between its header and its controls:
 the dialog's width less its padding, 320 logical pixels tall (160 for an instrument's note),
-scrolling with the controls. The area shows the picture of the `Curve` an effect's parameter
+fixed while the controls below it scroll (`docs/architecture/node-dialogs.md` "Node dialogs"). The area shows the picture of the `Curve` an effect's parameter
 values (the dragged one while dragging) ask for (`docs/architecture/effects.md` "Effect curves"),
 or of the `NoteCurve` an instrument's play (see "Synth note display"). `draw` in
 `crates/debussy_ui/src/effect_display.rs` matches on the picture's variant and calls that kind of

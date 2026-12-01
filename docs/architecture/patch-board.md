@@ -68,8 +68,9 @@ Editing ([ADR-0061](../adrs/0061-node-positions-and-the-outputs-height-are-saved
   point, or returns the selected end handle to the automatic curve
   ([ADR-0134](../adrs/0134-wire-handles-are-saved-as-optional-offsets-from-a.md)).
 - Click a node or wire to select it; a node's dialog opens. Delete or Backspace removes a
-  selected wire, except while text is being typed; a node is deleted only through its dialog
-  ([ADR-0108](../adrs/0108-a-node-dialog-s-delete-button-is-in-its-tab-cycle.md)). A click on empty board clears the selection and
+  selected wire, or a selected node and its connections as one step, closing its dialog, except
+  while text is being typed
+  ([ADR-0178](../adrs/0178-delete-or-backspace-deletes-a-selected-node-node.md)). A click on empty board clears the selection and
   closes the dialog.
 - The "+" at the board's top right adds a two-channel mixer or a MIDI output, or, below a
   separator, each built-in effect at its defaults, by the name shown in

@@ -376,18 +376,11 @@ pub enum Message {
     /// The node, outputs, handle or point being dragged were dropped: record the move as one
     /// step.
     Drop,
-    /// Delete the selected wire or wire point, or return the selected end handle to the
-    /// automatic curve; a selected node is left alone, deleted only through its dialog's
-    /// confirmation.
+    /// Delete the selected node and its connections, wire or wire point, or return the selected
+    /// end handle to the automatic curve, as one step (Delete or Backspace).
     DeleteSelection,
     /// Add a node to the board.
     AddNode(NewNode),
-    /// Delete a node and its connections.
-    DeleteNode(NodeId),
-    /// Ask to confirm deleting a node: its dialog's "Delete" button.
-    AskDeleteNode(NodeId),
-    /// Close the delete confirmation without deleting.
-    CancelDelete,
     /// The text being typed in a node dialog's field: a feedback delay's time in seconds, or a
     /// mixer's channel count.
     NodeText(NodeId, String),
@@ -480,7 +473,7 @@ pub struct App {
     pub(crate) node_text: Option<(NodeId, String)>,
     /// The tracks the engine's feeds were made from.
     pub(crate) loaded: Option<Vec<Track>>,
-    /// The open node dialog's keyboard focus, slider drag and delete confirmation.
+    /// The open node dialog's keyboard focus and slider drag.
     pub(crate) dialog: NodeDialog,
     /// The audio devices present, and the one in use.
     pub(crate) devices: (Vec<crate::services::DeviceChoice>, Option<String>),
@@ -1107,9 +1100,6 @@ impl App {
                 self.drag = None;
                 self.finish_curve_drag();
             }
-            Message::ClearRange if self.dialog.confirming().is_some() => {
-                self.dialog.cancel_delete();
-            }
             Message::ClearRange => self.range = None,
             Message::Cut => self.cut(),
             Message::Copy => {
@@ -1441,7 +1431,6 @@ impl App {
                 if self.renaming.is_some() || self.node_text.is_some() {
                     return;
                 }
-                // A node is deleted only through its dialog's confirmation.
                 match self.selection {
                     Some(Selection::Wire(id)) => {
                         self.selection = None;
@@ -1462,7 +1451,8 @@ impl App {
                             self.report(result.map_err(|e| e.to_string()));
                         }
                     }
-                    Some(Selection::Node(_)) | None => {}
+                    Some(Selection::Node(node)) => self.delete_node(node),
+                    None => {}
                 }
             }
             Message::AddNode(choice) => {
@@ -1478,12 +1468,6 @@ impl App {
                     }
                     Err(error) => self.status = Some(error.to_string()),
                 }
-            }
-            Message::AskDeleteNode(node) => self.dialog.ask_delete(node),
-            Message::CancelDelete => self.dialog.cancel_delete(),
-            Message::DeleteNode(node) => {
-                self.dialog.cancel_delete();
-                self.delete_node(node);
             }
             Message::NodeText(node, text) => {
                 if self.dialog_mixer().is_some_and(|(mixer, _)| mixer == node) {
@@ -1624,7 +1608,6 @@ impl App {
                         self.commit_node_text(node, &text);
                     }
                 }
-                Command::DeleteNode(node) => self.delete_node(node),
                 Command::TogglePort { node, name } => self.toggle_port(node, &name),
                 Command::ImportSamples { node, kit } => self.import_samples(node, kit),
             }
@@ -1729,6 +1712,7 @@ impl App {
         self.report(result.map_err(|e| e.to_string()));
         if self.selection == Some(Selection::Node(node)) {
             self.selection = None;
+            self.dialog.close();
         }
     }
 

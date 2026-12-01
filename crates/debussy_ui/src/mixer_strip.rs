@@ -50,7 +50,7 @@ const LABEL_SPACING: f32 = 2.0;
 
 /// A mixer dialog control that can hold the keyboard focus. Tab visits them in this order: the
 /// "Channels" field, then each channel's mute, solo, gain port, gain, pan port and pan, from the
-/// first channel to the last; the dialog's "Delete" button follows.
+/// first channel to the last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MixerFocus {
     /// The "Channels" field.

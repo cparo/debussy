@@ -1,6 +1,6 @@
 # ADR-0108 — A node dialog's Delete button is in its Tab cycle and only its confirmation deletes a node
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0178](0178-delete-or-backspace-deletes-a-selected-node-node.md)
 - **Decided by:** Chris Paro
 - **Date:** 2026-11-13
 - **Issue:** —

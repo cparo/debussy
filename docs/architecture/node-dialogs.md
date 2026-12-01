@@ -5,13 +5,13 @@
 **Node dialogs** cover the whole track pane for the selected node: a header with its name and a
 close × with no button face, then a mixer's controls, a feedback delay's time in seconds, or a
 built-in effect's controls; a bus or an effect this build does not know has only the header.
-A "Delete" button at the bottom right, last in the dialog's Tab order (alone in a dialog with
-no other controls), asks first: a confirmation with Cancel, the default, and Delete. Tab and
-Shift-Tab move between the two, the focused one lit; Enter or Space presses it; Escape or a
-press outside cancels
-([ADR-0108](../adrs/0108-a-node-dialog-s-delete-button-is-in-its-tab-cycle.md)). An effect's controls are drawn from its parameters'
-metadata (`docs/architecture/signal-graph.md` "Effect nodes"), under its
-[display](effect-displays.md#effect-displays): ungrouped parameters in a row,
+A dialog has no Delete button; Delete or Backspace on the patch board deletes the selected node
+([ADR-0178](../adrs/0178-delete-or-backspace-deletes-a-selected-node-node.md)). An effect's or instrument's dialog has its
+[display](effect-displays.md#effect-displays) fixed under the header at the dialog's full inner
+width, then a 1-pixel black horizontal line, then the scrolling body (a sampler's zones, then the
+controls); any other dialog has the header, then the scrolling body
+([ADR-0179](../adrs/0179-a-node-dialog-s-display-stays-fixed-above-its.md)). An effect's controls are drawn from its parameters'
+metadata (`docs/architecture/signal-graph.md` "Effect nodes"): ungrouped parameters in a row,
 after a "Preset" pick list if the kind has presets (`docs/architecture/effects.md`
 "Effect presets"), then one strip per group in a horizontal scroll whose scrollbar has its own row below the
 strips. The strips are laid out in rows, by the `row` of each group's first parameter (0 at the
@@ -75,7 +75,7 @@ pan slider between L (top) and R (bottom) labels. Each slider has a tic mark und
 0 dB or centre, and shows its value only as a hover tip. Soloing a channel unsolos the mixer's
 others in the same step. A keyboard focus, drawn as an accent ring, goes to a control when it is
 pressed, leaves on a press on the dialog's background, and moves with Tab and Shift-Tab from the
-field down each strip's mute, solo, gain and pan, strip by strip, then "Delete", wrapping. The gain
+field down each strip's mute, solo, gain and pan, strip by strip, wrapping. The gain
 and pan each have a curve port button above their top label, as in any node dialog ("Node
 dialogs"), before them in Tab order. The up and down
 arrows step the focused field or slider (1 channel, 1 dB, 1 % pan with up to the left), each

@@ -1754,11 +1754,9 @@ fn test_nodes_are_added_moved_and_deleted_as_steps() -> Result<(), Box<dyn Error
     app.update(Message::NodeText(delay, "1".into()));
     app.update(Message::DeleteSelection);
     assert!(app.session().state().node(delay).is_some());
-    // Delete leaves a selected node alone: its dialog's confirmation deletes it.
+    // Delete deletes a selected node.
     app.update(Message::Select(Some(debussy_ui::Selection::Node(delay))));
     app.update(Message::DeleteSelection);
-    assert!(app.session().state().node(delay).is_some());
-    app.update(Message::DeleteNode(delay));
     assert!(app.session().state().node(delay).is_none());
     // Undo the delete, the output move, the node move and the add.
     for _ in 0..4 {
@@ -1792,7 +1790,7 @@ fn test_node_dialogs_edit_mixers_and_delays() -> Result<(), Box<dyn Error>> {
     app.update(Message::NodeText(delay, "soon".into()));
     app.update(Message::CommitNodeText);
     assert!(app.status().is_some());
-    app.update(Message::DeleteNode(delay));
+    app.update(Message::DeleteSelection);
     assert!(app.session().state().node(delay).is_none());
     assert_eq!(app.selection(), None);
     Ok(())
@@ -1960,29 +1958,23 @@ fn test_solo_is_exclusive_within_a_mixer() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn test_delete_node_asks_first_and_tab_moves_between_cancel_and_delete()
--> Result<(), Box<dyn Error>> {
+fn test_delete_selection_deletes_selected_node_and_undo_restores_it() -> Result<(), Box<dyn Error>>
+{
     let (mut app, _processor, _, mixer) = app()?;
     app.update(Message::Select(Some(debussy_ui::Selection::Node(mixer))));
-    app.update(Message::AskDeleteNode(mixer));
     let _ = app.view();
-    // Enter or Space cancels; so do Escape and the Cancel button.
-    app.update(Message::Dialog(DialogMessage::FocusPress));
+    // Delete or Backspace while typing in the node's field edits the text instead.
+    app.update(Message::NodeText(mixer, "3".into()));
+    app.update(Message::DeleteSelection);
     assert!(app.session().state().node(mixer).is_some());
-    for cancel in [Message::ClearRange, Message::CancelDelete] {
-        app.update(Message::AskDeleteNode(mixer));
-        // The confirmation takes the keyboard: Tab moves between its buttons, not the dialog's.
-        app.update(Message::Dialog(DialogMessage::FocusNext));
-        assert_eq!(app.mixer_focus(), None);
-        app.update(cancel);
-        assert!(app.session().state().node(mixer).is_some());
-    }
-    // Tab moves to Delete, which Enter or Space presses.
-    app.update(Message::AskDeleteNode(mixer));
-    app.update(Message::Dialog(DialogMessage::FocusNext));
-    app.update(Message::Dialog(DialogMessage::FocusPress));
+    app.update(Message::Dialog(DialogMessage::SetFocus(None)));
+    // Otherwise it deletes the node and closes its dialog, as one step.
+    app.update(Message::DeleteSelection);
     assert!(app.session().state().node(mixer).is_none());
     assert_eq!(app.selection(), None);
+    assert_eq!(app.mixer_focus(), None);
+    app.update(Message::Undo);
+    assert!(app.session().state().node(mixer).is_some());
     Ok(())
 }
 

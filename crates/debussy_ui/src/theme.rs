@@ -2,7 +2,7 @@
 //! [`Theme`] for each, and the widget styles built from them (`docs/architecture/
 //! user-interface.md` "Layout").
 
-use iced::widget::{button, container, slider, svg};
+use iced::widget::{button, container, rule, slider, svg};
 use iced::{Background, Border, Color, Theme, border};
 
 /// The playhead: the lane cursor and the position bar.
@@ -487,6 +487,16 @@ pub fn flat(theme: &Theme, status: button::Status) -> button::Style {
             ..Border::default()
         },
         ..button::Style::default()
+    }
+}
+
+/// A black line: the divider between a node dialog's fixed display and its scrolling controls.
+pub fn black_rule(_theme: &Theme) -> rule::Style {
+    rule::Style {
+        color: Color::BLACK,
+        radius: border::Radius::default(),
+        fill_mode: rule::FillMode::Full,
+        snap: true,
     }
 }
 
