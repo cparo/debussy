@@ -84,6 +84,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Instruments](instruments.md)
   - [Subtractive Synth](instruments.md#subtractive-synth)
   - [FM Synth](instruments.md#fm-synth)
+  - [Curve envelopes](instruments.md#curve-envelopes)
   - [Sampler](instruments.md#sampler)
 - [Licensing](licensing.md)
   - [Project licence](licensing.md#project-licence)
