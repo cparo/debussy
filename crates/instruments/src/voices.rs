@@ -1,6 +1,6 @@
 //! A fixed pool of voices shared by the instruments: which voice a new note takes, stealing with
 //! a short fade, note-off and the sustain pedal (`docs/architecture/instruments.md`
-//! "Synthesizer", ADR-0148), and the amplitude-envelope parameters every instrument has.
+//! "Subtractive Synth", ADR-0148), and the amplitude-envelope parameters every instrument has.
 //!
 //! What a voice sounds like is the instrument's: a [`Sound`] the pool starts, releases and resets.
 

@@ -1,4 +1,4 @@
-//! The FM synthesizer's 32 algorithms (`docs/architecture/instruments.md` "FM synthesizer",
+//! The FM synthesizer's 32 algorithms (`docs/architecture/instruments.md` "FM Synth",
 //! ADR-0177): which operators modulate which, which are carriers, and where the feedback path
 //! runs, after the classic six-operator topology (`docs/research/fm-synth-patents.md`, element 2).
 

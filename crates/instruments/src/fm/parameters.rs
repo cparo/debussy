@@ -1,4 +1,4 @@
-//! The FM synthesizer's parameters (`docs/architecture/instruments.md` "FM synthesizer",
+//! The FM synthesizer's parameters (`docs/architecture/instruments.md` "FM Synth",
 //! ADR-0177). Their names are the keys saved projects store values by, so once released they
 //! never change.
 

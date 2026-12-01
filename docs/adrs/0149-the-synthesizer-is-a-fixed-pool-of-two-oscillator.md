@@ -4,7 +4,7 @@
 - **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-11-16
 - **Issue:** #173
-- **Architecture:** [Synthesizer](../architecture/instruments.md#synthesizer)
+- **Architecture:** [Subtractive Synth](../architecture/instruments.md#subtractive-synth)
 
 ## Context
 

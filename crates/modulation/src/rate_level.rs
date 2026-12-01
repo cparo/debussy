@@ -1,6 +1,6 @@
 //! [`RateLevel`]: a four-segment envelope of times and levels, each segment a straight line in
 //! its own unit that takes its set time whatever distance it covers
-//! (`docs/architecture/instruments.md` "FM synthesizer", ADR-0177).
+//! (`docs/architecture/instruments.md` "FM Synth", ADR-0177).
 
 /// How fast a held envelope follows a change of its hold level, in units per second: a change
 /// made while holding is slewed, not jumped.

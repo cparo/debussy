@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2026-11-29
 - **Issue:** —
-- **Architecture:** [FM synthesizer](../architecture/instruments.md#fm-synthesizer)
+- **Architecture:** [FM Synth](../architecture/instruments.md#fm-synth)
 
 ## Context
 

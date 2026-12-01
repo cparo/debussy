@@ -3,11 +3,12 @@
 The built-in instrument nodes, in the `instruments` crate. Their ports and how they are saved are
 in `docs/architecture/signal-graph.md` "Instruments".
 
-## Synthesizer
+## Subtractive Synth
 
-`instruments::Synth`, kind id `synth`, shown as **Synthesizer**: a polyphonic subtractive
+`instruments::Synth`, kind id `synth`, shown as **Subtractive Synth**: a polyphonic subtractive
 synthesizer. Event input 0 takes notes on any channel; stereo output 0 carries the voices summed to
-mono, the same signal on both channels.
+mono, the same signal on both channels. Synthesizer kinds are shown by their kind of synthesis
+([ADR-0180](../adrs/0180-synthesizer-instruments-are-named-by-their-kind-of.md)).
 
 - **Voices.** A fixed pool of 16 voices, made in `prepare`; `process` allocates nothing. The
   `voices` parameter (1 to 16) limits which voices a new note may take; voices above it finish
@@ -85,9 +86,9 @@ mono, the same signal on both channels.
 The design follows [ADR-0148](../adrs/0148-the-synth-s-oscillators-use-minblep-with-polyblep.md)
 and [ADR-0149](../adrs/0149-the-synthesizer-is-a-fixed-pool-of-two-oscillator.md).
 
-## FM synthesizer
+## FM Synth
 
-`instruments::Fm`, kind id `fm`, shown as **FM Synthesizer**: a polyphonic six-operator FM
+`instruments::Fm`, kind id `fm`, shown as **FM Synth**: a polyphonic six-operator FM
 synthesizer. Event input 0 takes notes on any channel; stereo output 0 carries the voices summed to
 mono, the same signal on both channels. Its names and interface carry no trademark, and it ships
 one original default patch and no factory patches.

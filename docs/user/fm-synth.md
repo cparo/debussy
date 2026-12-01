@@ -1,16 +1,16 @@
 # The FM synthesizer
 
-The **FM Synthesizer** makes sound from six simple tones, called operators, that bend each
+The **FM Synth** makes sound from six simple tones, called operators, that bend each
 other's pitch very fast. A tone that bends another one adds overtones to it, so a few operators can
 make bells, electric pianos, brass, basses and metallic textures that are hard to get from the
-**Synthesizer**. Every setting has its own control, in real units: ratios, hertz, decibels and
+**Subtractive Synth**. Every setting has its own control, in real units: ratios, hertz, decibels and
 seconds.
 
 Debussy comes with one starting sound, a soft electric piano. It has no preset library.
 
 ## Setting it up
 
-Add a MIDI track and choose **FM Synthesizer** as its instrument, or add one from **Instruments** in
+Add a MIDI track and choose **FM Synth** as its instrument, or add one from **Instruments** in
 the **+** menu and wire the MIDI track's output to its input. Wire its output to a mixer or the
 outputs. The sustain pedal holds notes, and the pitch-bend wheel bends them.
 
@@ -21,7 +21,7 @@ six operators at a glance. If the controls do not fit, scroll them; the picture 
 in place.
 
 The picture above the controls shows one note as you have set it up, as for the
-[Synthesizer](effects.md#synthesizer): an A above middle C at full strength, held, then let go.
+[Subtractive Synth](effects.md#subtractive-synth): an A above middle C at full strength, held, then let go.
 
 ## How operators work together
 

@@ -1,5 +1,5 @@
 //! [`Adsr`]: an attack, decay, sustain and release envelope of exponential one-pole segments
-//! (`docs/architecture/instruments.md` "Synthesizer", ADR-0148).
+//! (`docs/architecture/instruments.md` "Subtractive Synth", ADR-0148).
 
 use dsp::smoothing_coefficient;
 

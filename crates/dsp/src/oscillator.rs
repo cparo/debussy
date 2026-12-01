@@ -1,6 +1,6 @@
 //! Audio-rate oscillators: naive saw, pulse and triangle waves corrected at each discontinuity by a
 //! minimum-phase band-limited step (MinBLEP), and [`note_to_hz`]
-//! (`docs/architecture/instruments.md` "Synthesizer", ADR-0148).
+//! (`docs/architecture/instruments.md` "Subtractive Synth", ADR-0148).
 //!
 //! A [`MinBlep`] table holds the step's residual: the band-limited step minus the ideal one,
 //! sampled [`OVERSAMPLING`] times per output sample over [`BLEP_SAMPLES`] samples. It is built

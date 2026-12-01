@@ -7,14 +7,14 @@
 //! - `registry`: [`instrument`], [`display_name`], [`parameter_infos`], [`note_curve`] and
 //!   [`INSTRUMENTS`], the built-in instruments by kind id.
 //! - `fm`: [`Fm`], the polyphonic six-operator FM synthesizer
-//!   (`docs/architecture/instruments.md` "FM synthesizer").
+//!   (`docs/architecture/instruments.md` "FM Synth").
 //! - `note_curve`: [`NoteCurve`], one note an instrument's parameters play, for its display
 //!   (ADR-0172).
 //! - `sampler`: [`Sampler`], which plays the project's own audio files by key-range [`Zone`]s
 //!   (`docs/architecture/instruments.md` "Sampler").
 //! - `silence`: [`Silence`], the stand-in for an instrument kind this build does not know.
 //! - `synth`: [`Synth`], the polyphonic subtractive synthesizer
-//!   (`docs/architecture/instruments.md` "Synthesizer").
+//!   (`docs/architecture/instruments.md` "Subtractive Synth").
 //! - `voices`: the voice pool and amplitude-envelope parameters the instruments share.
 //! - `error`: [`Error`].
 

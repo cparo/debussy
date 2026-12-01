@@ -1,4 +1,4 @@
-//! The synth's noise chain (`docs/architecture/instruments.md` "Synthesizer", ADR-0174): per
+//! The synth's noise chain (`docs/architecture/instruments.md` "Subtractive Synth", ADR-0174): per
 //! voice, white, pink or brown noise through a bell filter that tracks the note, then an
 //! amplitude envelope of its own, summed with the oscillator chain. A filter envelope and an LFO
 //! of its own move the bell.
