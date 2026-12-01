@@ -60,4 +60,8 @@ self-feedback operator averaged over its last two outputs, ratio or fixed-freque
 four-segment rate/level envelopes linear in dB with fixed segment times, keyboard level and rate
 scaling, per-operator velocity sensitivity, and an LFO with a delayed onset and pitch and amplitude
 sensitivities, without formant weighting or switched oscillator segments
-([ADR-0176](../adrs/0176-the-fm-synthesizer-s-operators-algorithms-feedback.md)).
+([ADR-0176](../adrs/0176-the-fm-synthesizer-s-operators-algorithms-feedback.md)), and curve
+envelopes: drawn Bézier envelopes with one sustain anchor splitting gate-on and gate-off parts, a
+linearly fading offset on early release and retrigger, Bézier keyboard level and rate curves over
+note number, and baked piecewise-linear tables, without coincident anchors or sustain loops
+([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)).
