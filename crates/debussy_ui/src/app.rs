@@ -1477,21 +1477,7 @@ impl App {
                 self.node_text = Some((node, text));
             }
             Message::StepMixerChannels(node, delta) => self.step_channels(node, delta),
-            Message::Dialog(message) => {
-                let open = match self.selection {
-                    Some(Selection::Node(node)) => Some(node),
-                    _ => None,
-                };
-                let cx = Context {
-                    catalog: &self.catalog,
-                    state: self.session.state(),
-                    playing: self.engine.is_playing(),
-                    open,
-                    playhead: self.engine.playhead(),
-                };
-                let commands = self.dialog.update(message, &cx);
-                self.run(commands);
-            }
+            Message::Dialog(message) => self.dialog_message(message),
             Message::CommitNodeText => {
                 if let Some((node, text)) = self.node_text.take() {
                     self.commit_node_text(node, &text);
@@ -1589,6 +1575,32 @@ impl App {
         self.dialog.effect_focus()
     }
 
+    /// The selected node, whose dialog is open, if any.
+    fn open_node(&self) -> Option<NodeId> {
+        match self.selection {
+            Some(Selection::Node(node)) => Some(node),
+            _ => None,
+        }
+    }
+
+    /// Hands `message` to the node dialog and carries out what it asks.
+    fn dialog_message(&mut self, message: DialogMessage) {
+        let cx = Context {
+            catalog: &self.catalog,
+            state: self.session.state(),
+            playing: self.engine.is_playing(),
+            open: self.open_node(),
+            playhead: self.engine.playhead(),
+        };
+        let commands = self.dialog.update(message, &cx);
+        self.run(commands);
+    }
+
+    /// The node dialog's curve editor, if it is open.
+    pub(crate) fn curve_editing(&self) -> Option<&crate::curve_editing::CurveEditing> {
+        self.dialog.curve_editing(self.open_node())
+    }
+
     /// Carries out what the node dialog asked for, in order.
     fn run(&mut self, commands: Vec<Command>) {
         for command in commands {
@@ -1601,6 +1613,10 @@ impl App {
                     if let Some(parameter) = self.bridge.parameter(node, &name) {
                         parameter.set(value);
                     }
+                }
+                Command::DrawLive { node, curves } => {
+                    let result = self.bridge.draw_live(node, &curves);
+                    self.report(result.map_err(|e| e.to_string()));
                 }
                 Command::Status(message) => self.status = Some(message),
                 Command::StepChannels(node, delta) => self.step_channels(node, delta),
@@ -1939,6 +1955,11 @@ impl App {
     fn delete_range(&mut self) {
         // Delete and Backspace edit the text being typed instead.
         if self.renaming.is_some() || self.node_text.is_some() {
+            return;
+        }
+        // With the node dialog's curve editor open, its selected anchor goes, as one step.
+        if self.curve_editing().is_some() {
+            self.dialog_message(DialogMessage::RemoveCurveAnchor);
             return;
         }
         // A selected curve point goes first, as one step.

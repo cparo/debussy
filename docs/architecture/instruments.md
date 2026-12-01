@@ -158,8 +158,9 @@ the user draws, saved on the instrument node; the Sampler keeps its ADSR.
 
 - **Curves.** Drawn, sustained, glided and baked as `docs/architecture/modulation.md`
   "Instrument curves" sets out. Each kind declares its curves in its registry entry
-  (`instruments::curve_specs`): name, envelope or keyboard curve, range, unit, dialog group and
-  default. Units: amp dB (−96 to 0), pitch semitones (±48), filter and noise-filter amount (0–1),
+  (`instruments::curve_specs`): name, envelope or keyboard curve, range, unit, dialog group,
+  caption (empty for a group's only curve) and default; the dialog draws them as
+  `docs/architecture/node-dialogs.md` "Curve editor" sets out. Units: amp dB (−96 to 0), pitch semitones (±48), filter and noise-filter amount (0–1),
   key level dB (±48), key rate log2 time factor (±3, `oct`).
 - **Names.** Subtractive Synth: `filter envelope`, `amp envelope`, `noise filter envelope`,
   `noise amp envelope`. FM Synth: `pitch envelope`, `op N envelope`, `op N key level` and

@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use project_model::{NodeId, Session, State, TrackId};
+use project_model::{InstrumentCurve, NodeId, Session, State, TrackId};
 use signal_graph::{Config, Graph, NodeId as GraphNodeId, Parameter, Runner};
 
 use crate::error::Error;
@@ -295,6 +295,35 @@ impl Bridge {
             .parameters(id)?
             .iter()
             .find(|p| p.info().name == name)
+    }
+
+    /// Hands instrument `node` the curves `curves`, baked here, unrecorded: a curve being dragged
+    /// in its dialog. The running node takes them at the next plan and keeps its voices; the
+    /// edit recorded on release brings the mirror in step. Nothing for a node that is not an
+    /// instrument drawing curves.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Graph`].
+    pub fn draw_live(
+        &mut self,
+        node: NodeId,
+        curves: &BTreeMap<String, InstrumentCurve>,
+    ) -> Result<(), Error> {
+        let Some(placed) = self.mirror.nodes.get(&Key::Node(node)) else {
+            return Ok(());
+        };
+        let Shape::Instrument(kind, _) = &placed.target.shape else {
+            return Ok(());
+        };
+        let Some(data) = instruments::bake_curves(kind, curves) else {
+            return Ok(());
+        };
+        self.graph
+            .set_node_data(placed.id, data)
+            .map_err(Error::Graph)?;
+        self.pending = true;
+        self.commit()
     }
 
     /// The latency of the last committed plan, in frames.

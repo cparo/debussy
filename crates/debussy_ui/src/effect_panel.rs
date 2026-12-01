@@ -7,10 +7,12 @@ use iced::widget::{
     Space, Text, button, column, container, pick_list, row, slider, svg, text, tooltip,
 };
 use iced::{Alignment, Element, Fill, Length, Pixels};
+use instruments::{CurveSpec, InstrumentCurve};
 use project_model::NodeKind;
 use signal_graph::{ParameterInfo, Scale};
 
 use crate::app::Message;
+use crate::curve_editor;
 use crate::effect_display::DisplayKind;
 use crate::focus_target::{focus_target, ringed};
 use crate::icon::Icon;
@@ -97,9 +99,11 @@ pub(crate) fn moved<T: Copy + PartialEq>(from: Option<T>, order: &[T], forward: 
 /// The controls of the effect or instrument of kind `node` whose parameters are `parameters`,
 /// with the control or port button at `focus` ringed; empty for a mixer or any other node with
 /// no display. The preset picker, if the kind has presets, and the ungrouped parameters come
-/// first, in a row; then one strip per group, in rows aligned in columns. A row whose first group's first parameter has a
-/// [row caption](signal_graph::ParameterInfo::row_caption) starts with a strip showing it. The
-/// node's display is not part of the panel: the dialog pins it above (`view::node_dialog`).
+/// first, in a row; then one strip per group, in rows aligned in columns. An instrument's drawn
+/// curves are tiles at the top of their groups' strips, a group of only curves placed by
+/// [`curve_group_place`]. A row with a [row caption](signal_graph::ParameterInfo::row_caption)
+/// starts with a strip showing it. The node's display is not part of the panel: the dialog pins
+/// it above (`view::node_dialog`).
 pub(crate) fn effect_panel<'a>(
     parameters: &NodeParameters<'a>,
     node: &NodeKind,
@@ -118,21 +122,48 @@ pub(crate) fn effect_panel<'a>(
     let ungrouped = row(preset_picker(parameters, kind))
         .extend(ungrouped.iter().map(|&i| control(i)))
         .spacing(16);
+    let curves = drawn_curves(node);
+    let mut groups: Vec<Group<'_>> = grouped
+        .chunk_by(|&a, &b| infos[a].group == infos[b].group)
+        .map(|run| {
+            let name = run.first().map_or("", |&i| infos[i].group.as_str());
+            // A group's row is its first parameter's, shown or not.
+            let row = infos.iter().find(|i| i.group == name).map_or(0, |h| h.row);
+            Group { name, row, run }
+        })
+        .collect();
+    for (spec, _) in &curves {
+        if !groups.iter().any(|g| g.name == spec.group) {
+            let at = curve_group_place(&groups, &spec.group, spec.row);
+            groups.insert(
+                at,
+                Group {
+                    name: &spec.group,
+                    row: spec.row,
+                    run: &[],
+                },
+            );
+        }
+    }
     let mut rows: Vec<Vec<Element<'a, Message>>> = Vec::new();
     let mut current_row = None;
-    for run in grouped.chunk_by(|&a, &b| infos[a].group == infos[b].group) {
-        let group = run.first().map_or("", |&i| infos[i].group.as_str());
-        // A group's row and caption are its first parameter's, shown or not.
-        let head = infos.iter().find(|i| i.group == group);
-        let row_number = head.map_or(0, |h| h.row);
-        if current_row != Some(row_number) {
-            current_row = Some(row_number);
-            let caption = head.and_then(|h| h.row_caption.clone());
+    for group in &groups {
+        if current_row != Some(group.row) {
+            current_row = Some(group.row);
+            let caption = infos
+                .iter()
+                .filter(|i| i.row == group.row)
+                .find_map(|i| i.row_caption.clone());
             rows.push(caption.map(caption_strip).into_iter().collect());
         }
+        let tiles = curves
+            .iter()
+            .filter(|(spec, _)| spec.group == group.name)
+            .map(|(spec, curve)| curve_editor::tile(spec.clone(), curve.clone()));
         let strip = container(
-            column![text(capitalised(group)).size(13)]
-                .extend(run.iter().map(|&i| control(i)))
+            column![text(capitalised(group.name)).size(13)]
+                .extend(tiles)
+                .extend(group.run.iter().map(|&i| control(i)))
                 .spacing(8),
         )
         .padding(6)
@@ -143,6 +174,54 @@ pub(crate) fn effect_panel<'a>(
         }
     }
     column![ungrouped, strip_grid(rows, 8.0)].spacing(10).into()
+}
+
+/// A group strip of a dialog: its name, its row, and its parameters' indices in Tab order (none
+/// for a group that only holds curves).
+struct Group<'g> {
+    name: &'g str,
+    row: u32,
+    run: &'g [usize],
+}
+
+/// The curves instrument `node` draws, each with its spec, in the order its kind declares
+/// them: the node's own, or the default; none for any other node.
+fn drawn_curves(node: &NodeKind) -> Vec<(CurveSpec, InstrumentCurve)> {
+    let NodeKind::Instrument { kind, curves, .. } = node else {
+        return Vec::new();
+    };
+    instruments::curve_specs(kind)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|spec| {
+            let curve = spec.pick(curves).clone();
+            (spec, curve)
+        })
+        .collect()
+}
+
+/// Where among `groups` a group `name` in `row` that only holds curves goes: after the last
+/// group of its row whose name begins its own, and after any group placed there before it that
+/// begins the same way (so `filter envelope` follows `filter`, and `operator 1 key scaling`
+/// follows `operator 1 envelope`); else at the end of its row.
+fn curve_group_place(groups: &[Group<'_>], name: &str, row: u32) -> usize {
+    let parent = groups
+        .iter()
+        .rposition(|g| g.row == row && name.starts_with(g.name));
+    match parent {
+        Some(at) => {
+            let prefix = groups[at].name;
+            let siblings = groups[at + 1..]
+                .iter()
+                .take_while(|g| g.row == row && g.name.starts_with(prefix))
+                .count();
+            at + 1 + siblings
+        }
+        None => groups
+            .iter()
+            .rposition(|g| g.row <= row)
+            .map_or(0, |at| at + 1),
+    }
 }
 
 /// A strip that only shows `caption`, at the start of a row of strips; it takes no focus.
@@ -387,7 +466,7 @@ pub(crate) fn is_slider(scale: &Scale) -> bool {
 }
 
 /// `text` with its first letter in capitals.
-fn capitalised(text: &str) -> String {
+pub(crate) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()

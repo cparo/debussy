@@ -4,8 +4,11 @@
 //! the project through a [`Context`] and returns [`Command`]s for `App` to carry out.
 
 use audio_effects::{Control, Mode, parameter_name};
-use project_model::{Edit, NodeId, NodeKind, SampleZone, State};
+use std::collections::BTreeMap;
 
+use project_model::{Edit, InstrumentCurve, NodeId, NodeKind, SampleZone, State};
+
+use crate::curve_editing::{CurveEditing, CurvePress};
 use crate::effect_panel;
 use crate::mixer_strip::{MixerFocus, toggled};
 use crate::node_parameters::{Live, NodeParameters, ParameterCatalog};
@@ -96,6 +99,30 @@ pub enum DialogMessage {
         /// The zone's index in the sampler's list.
         index: usize,
     },
+    /// An instrument's curve tile: show its curve of this name in the editor, in place of the
+    /// parameters (`docs/architecture/node-dialogs.md` "Curve editor").
+    OpenCurve(String),
+    /// The curve editor's ×: back to the parameters.
+    CloseCurve,
+    /// The curve editor's "Reset": the curve goes back to its kind's default, as one undo step.
+    ResetCurve,
+    /// A press in the curve editor.
+    CurvePress(CurvePress),
+    /// The pointer, dragging from a curve editor press, is at `x` and `value`; `alt` breaks a
+    /// handle's link.
+    CurveMove {
+        /// Where, on the curve's x axis.
+        x: f64,
+        /// Where, on its value axis.
+        value: f32,
+        /// Whether ⌥ is held.
+        alt: bool,
+    },
+    /// The curve editor's drag ended: record its shape as one undo step.
+    CurveRelease,
+    /// Delete or Backspace with the curve editor open: remove its selected anchor, as one undo
+    /// step.
+    RemoveCurveAnchor,
     /// A mixer channel's mute or solo button: set the channel to `mode`, or back to playing if it
     /// is already. Soloing a channel unsolos the mixer's others in the same undo step.
     ToggleMode {
@@ -143,6 +170,13 @@ pub(crate) enum Command {
         /// The value.
         value: f32,
     },
+    /// Hand instrument `node` these curves, unrecorded: a curve being dragged.
+    DrawLive {
+        /// The instrument node.
+        node: NodeId,
+        /// Its curves, the dragged one at its live shape.
+        curves: BTreeMap<String, InstrumentCurve>,
+    },
     /// Show this on the status line.
     Status(String),
     /// Change this mixer's channel count by this many, within its allowed range, as one step.
@@ -186,6 +220,8 @@ pub(crate) struct NodeDialog {
     focus: Option<DialogFocus>,
     /// The parameter being dragged, applied live and not yet recorded.
     live: Option<Live>,
+    /// The instrument curve the editor shows in place of the parameters, if any.
+    curve: Option<CurveEditing>,
 }
 
 /// The edit replacing sampler `node`'s zones with what `change` makes of them; nothing if
@@ -245,6 +281,35 @@ impl NodeDialog {
                 mode,
             } => self.toggle_mode(cx, node, channel, mode),
             DialogMessage::AddSamples { node, kit } => vec![Command::ImportSamples { node, kit }],
+            DialogMessage::OpenCurve(name) => {
+                let mut commands = self.close_curve();
+                if let Some(node) = open_node(cx) {
+                    self.curve = CurveEditing::open(cx.state, node, name);
+                    commands.extend(self.set_focus(None));
+                }
+                commands
+            }
+            DialogMessage::CloseCurve => self.close_curve(),
+            DialogMessage::ResetCurve => match self.editing(cx) {
+                Some(editing) => editing.reset(cx.state),
+                None => Vec::new(),
+            },
+            DialogMessage::CurvePress(press) => match self.editing(cx) {
+                Some(editing) => editing.press(cx.state, &press),
+                None => Vec::new(),
+            },
+            DialogMessage::CurveMove { x, value, alt } => match self.editing(cx) {
+                Some(editing) => editing.drag_to(cx.state, x, value, alt),
+                None => Vec::new(),
+            },
+            DialogMessage::CurveRelease => match self.curve.as_mut() {
+                Some(editing) => editing.release(),
+                None => Vec::new(),
+            },
+            DialogMessage::RemoveCurveAnchor => match self.editing(cx) {
+                Some(editing) => editing.remove_selected(cx.state),
+                None => Vec::new(),
+            },
             DialogMessage::SetZone { node, index, zone } => {
                 edit_zones(cx, node, |zones| match zones.get_mut(index) {
                     Some(old) if *old != zone => {
@@ -358,10 +423,30 @@ impl NodeDialog {
         self.live.as_ref()
     }
 
-    /// Takes the keyboard focus away, without recording a field: another node, or none, was
-    /// selected.
+    /// Takes the keyboard focus away and closes the curve editor, without recording a field or
+    /// a drag: another node, or none, was selected.
     pub(crate) fn close(&mut self) {
         self.focus = None;
+        self.curve = None;
+    }
+
+    /// The curve editor, if it is open on the open node.
+    pub(crate) fn curve_editing(&self, open: Option<NodeId>) -> Option<&CurveEditing> {
+        self.curve.as_ref().filter(|c| Some(c.node()) == open)
+    }
+
+    /// The curve editor, if it is open on the open node, to change.
+    fn editing(&mut self, cx: &Context<'_>) -> Option<&mut CurveEditing> {
+        let open = open_node(cx);
+        self.curve.as_mut().filter(|c| Some(c.node()) == open)
+    }
+
+    /// Closes the curve editor, recording a drag under way.
+    fn close_curve(&mut self) -> Vec<Command> {
+        self.curve
+            .take()
+            .map(|mut editing| editing.release())
+            .unwrap_or_default()
     }
 
     /// Gives the keyboard focus to the open mixer's "Channels" field: it is being typed in.
@@ -372,7 +457,9 @@ impl NodeDialog {
     /// The open dialog's controls in Tab order: a mixer's or effect's controls; empty with no
     /// dialog open or no controls.
     fn tab_order(&self, cx: &Context<'_>) -> Vec<DialogFocus> {
-        if open_node(cx).is_none() {
+        let open = open_node(cx);
+        // The curve editor hides the controls.
+        if open.is_none() || self.curve_editing(open).is_some() {
             return Vec::new();
         }
         if let Some((_, channels)) = mixer(cx) {
@@ -785,6 +872,61 @@ mod tests {
             "noise lfo",
         ];
         assert_eq!(groups, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_curve_editor_hides_the_controls_and_records_a_drag_once() -> TestResult {
+        let mut f = Fixture::new(NodeKind::Instrument {
+            kind: "synth".to_owned(),
+            parameters: BTreeMap::new(),
+            zones: Vec::new(),
+            curves: Default::default(),
+        })?;
+        f.send(DialogMessage::FocusNext);
+        assert!(f.dialog.focus().is_some());
+        // Another kind's curve opens nothing.
+        f.send(DialogMessage::OpenCurve("op 1 envelope".to_owned()));
+        assert!(f.dialog.curve_editing(Some(f.node)).is_none());
+        f.send(DialogMessage::OpenCurve("amp envelope".to_owned()));
+        assert!(f.dialog.curve_editing(Some(f.node)).is_some());
+        // The editor takes the focus from the controls it hides, and Tab finds none.
+        assert_eq!(f.dialog.focus(), None);
+        f.send(DialogMessage::FocusNext);
+        assert_eq!(f.dialog.focus(), None);
+        // A drag of the last anchor plays live, and the × records it as one edit.
+        let (_, curve) = f
+            .dialog
+            .curve_editing(Some(f.node))
+            .and_then(|e| e.curve(f.session.state()))
+            .ok_or("no curve")?;
+        let last = curve.anchors.len() - 1;
+        let at = curve.anchors[last];
+        f.send(DialogMessage::CurvePress(CurvePress {
+            x: at.x,
+            value: at.value,
+            hit: Some(crate::curve_lane::Grab::Anchor(last)),
+            scale: (100.0, 2.0),
+            extent: 1.0,
+            sustain: false,
+        }));
+        let live = f.send(DialogMessage::CurveMove {
+            x: at.x + 0.2,
+            value: at.value,
+            alt: false,
+        });
+        assert!(matches!(live.as_slice(), [Command::DrawLive { .. }]));
+        let recorded = f.apply(DialogMessage::CloseCurve)?;
+        assert!(matches!(
+            recorded.as_slice(),
+            [Command::Edit(Edit::SetInstrumentCurve { .. })]
+        ));
+        assert!(f.dialog.curve_editing(Some(f.node)).is_none());
+        assert_eq!(f.send(DialogMessage::CurveRelease), []);
+        // Closing the dialog closes the editor.
+        f.send(DialogMessage::OpenCurve("amp envelope".to_owned()));
+        f.dialog.close();
+        assert!(f.dialog.curve_editing(Some(f.node)).is_none());
         Ok(())
     }
 

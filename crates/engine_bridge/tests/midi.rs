@@ -258,9 +258,18 @@ fn test_drawn_curves_reach_the_synth_and_a_curve_edit_keeps_the_node() -> Result
     })?;
     let before = bridge.node(Endpoint::Node(fm)).ok_or("no node")?;
     bridge.edit(&mut session, |s| {
-        s.set_instrument_curve(fm, "op 1 envelope", Some(silent))
+        s.set_instrument_curve(fm, "op 1 envelope", Some(silent.clone()))
     })?;
     assert_eq!(bridge.node(Endpoint::Node(fm)), Some(before));
+    // A curve being dragged reaches it unrecorded, again keeping the node; a node that draws no
+    // curves, or one the graph no longer has, is passed over.
+    let dragged = BTreeMap::from([("op 2 envelope".to_owned(), silent)]);
+    bridge.draw_live(fm, &dragged)?;
+    assert_eq!(bridge.node(Endpoint::Node(fm)), Some(before));
+    let bus = bridge.edit(&mut session, |s| s.add_node(NodeKind::Bus(Layout::Stereo)))?;
+    bridge.draw_live(bus, &dragged)?;
+    bridge.edit(&mut session, |s| s.remove_node(bus))?;
+    bridge.draw_live(bus, &dragged)?;
     Ok(())
 }
 

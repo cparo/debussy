@@ -784,6 +784,8 @@ impl App {
                 .style(theme::bare),
         ]
         .align_y(Alignment::Center);
+        // The body's window: the dialog less its padding and the room kept for the scrollbars.
+        let window = (size.width - 2.0 * DIALOG_PADDING - BODY_SCROLLBAR_ROOM).max(0.0);
         let body: Element<'_, Message> = match &node.kind {
             NodeKind::Mixer { channels, .. } => match self.parameters(id) {
                 Some(parameters) => self.mixer_panel(&parameters, *channels),
@@ -819,6 +821,13 @@ impl App {
                     None => zones,
                 }
             }
+            // The curve editor, when open, takes the controls' place.
+            NodeKind::Instrument { .. } if self.curve_editing().is_some() => {
+                self.curve_editing().map_or_else(
+                    || Space::new().into(),
+                    |editing| crate::curve_editor::editor(editing, self.session().state(), window),
+                )
+            }
             NodeKind::Effect { .. } | NodeKind::Instrument { .. } => match self.parameters(id) {
                 Some(parameters) => {
                     crate::effect_panel::effect_panel(&parameters, &node.kind, self.focus())
@@ -832,8 +841,7 @@ impl App {
         // when needed, along the window's right and bottom edges. It is at least as wide as the
         // window, so rows that fill their width (a sampler's zones) span it; room on its right
         // and bottom for the scrollbars, which float over it, keeps them off the last controls.
-        let window = size.width - 2.0 * DIALOG_PADDING - BODY_SCROLLBAR_ROOM;
-        let body = column![body, Space::new().width(Length::Fixed(window.max(0.0)))];
+        let body = column![body, Space::new().width(Length::Fixed(window))];
         let body = container(body).padding(Padding {
             right: BODY_SCROLLBAR_ROOM,
             bottom: BODY_SCROLLBAR_ROOM,
@@ -841,12 +849,24 @@ impl App {
         });
         // An effect's or instrument's display stays fixed at the full dialog width, above a
         // black line; only the controls beneath it scroll.
-        let display =
-            DisplayKind::of(&node.kind)
-                .zip(self.parameters(id))
-                .map(|(kind, parameters)| {
-                    display_area(kind, &parameters.values(), self.display_settings())
-                });
+        // While a curve is dragged, the display plays its live shape.
+        let shown_curves = match (&node.kind, self.curve_editing()) {
+            (NodeKind::Instrument { curves, .. }, Some(editing)) => {
+                Some(editing.shown_curves(curves))
+            }
+            _ => None,
+        };
+        let shown_kind = match (&node.kind, &shown_curves) {
+            (NodeKind::Instrument { kind, .. }, Some(curves)) => {
+                Some(DisplayKind::Instrument(kind, curves))
+            }
+            _ => DisplayKind::of(&node.kind),
+        };
+        let display = shown_kind
+            .zip(self.parameters(id))
+            .map(|(kind, parameters)| {
+                display_area(kind, &parameters.values(), self.display_settings())
+            });
         let body = scrollable(body)
             .direction(scrollable::Direction::Both {
                 vertical: scrollable::Scrollbar::default(),

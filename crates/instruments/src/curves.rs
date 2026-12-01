@@ -132,6 +132,9 @@ pub struct CurveSpec {
     pub unit: &'static str,
     /// The dialog group it is drawn in.
     pub group: String,
+    /// Its caption within that group, such as `"Level"`; empty when it is the group's only
+    /// curve and the group's heading names it.
+    pub label: &'static str,
     /// The dialog row of that group.
     pub row: u32,
     /// The curve a node has until it is drawn.
@@ -153,15 +156,16 @@ impl CurveSpec {
             range,
             unit,
             group: group.into(),
+            label: "",
             row,
             default,
         }
     }
 
-    /// A keyboard curve named `name` in `group` and `row`, over `range` in `unit`, flat at
-    /// `value`.
+    /// A keyboard curve named `name`, captioned `label`, in `group` and `row`, over `range` in
+    /// `unit`, flat at `value`.
     pub(crate) fn key(
-        name: impl Into<String>,
+        (name, label): (impl Into<String>, &'static str),
         group: impl Into<String>,
         row: u32,
         (range, unit): (ValueRange, &'static str),
@@ -173,6 +177,7 @@ impl CurveSpec {
             range,
             unit,
             group: group.into(),
+            label,
             row,
             default: InstrumentCurve::lines(&[(0.0, value), (127.0, value)], None),
         }
@@ -341,7 +346,7 @@ mod tests {
                 amp_adsr(0.005, 0.2, -2.0, 0.25),
             ),
             CurveSpec::envelope("f", "g", 0, (AMOUNT, ""), amount_adsr(0.005, 0.3, 0.3, 0.3)),
-            CurveSpec::key("k", "g", 0, (KEY_LEVEL, "dB"), 0.0),
+            CurveSpec::key(("k", ""), "g", 0, (KEY_LEVEL, "dB"), 0.0),
         ];
         for spec in &specs {
             assert_eq!(spec.check(&spec.default), Ok(()), "{}", spec.name);
@@ -350,7 +355,7 @@ mod tests {
 
     #[test]
     fn test_check_refuses_out_of_range_and_sustained_key_curves() {
-        let spec = CurveSpec::key("k", "g", 0, (KEY_RATE, ""), 0.0);
+        let spec = CurveSpec::key(("k", ""), "g", 0, (KEY_RATE, ""), 0.0);
         let loud = InstrumentCurve::lines(&[(0.0, 4.0)], None);
         assert_eq!(
             spec.check(&loud),
@@ -373,7 +378,7 @@ mod tests {
                 (AMP_DB, "dB"),
                 amp_adsr(0.005, 0.2, -2.0, 0.25),
             ),
-            CurveSpec::key("k", "g", 0, (KEY_LEVEL, "dB"), 3.0),
+            CurveSpec::key(("k", ""), "g", 0, (KEY_LEVEL, "dB"), 3.0),
         ];
         let mut curves = BTreeMap::new();
         curves.insert("k".to_owned(), InstrumentCurve::lines(&[(0.0, 99.0)], None));
