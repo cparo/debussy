@@ -156,16 +156,19 @@ have one; the sampler has none, and its area stays blank. `crates/debussy_ui/src
   voice's seed, after the output gain, at the
   project's sample rate or 48 kHz, whichever is lower. Building the curve copies the values; the
   rendering runs only when the picture is drawn, and the display keeps it while the curve is
-  unchanged. Values that cannot change the note (`voices`, `bend range`, `amp velocity`,
+  unchanged. Building the curve copies the values and the drawn curves, which are baked when it
+  renders. Values that cannot change the note (`voices`, `bend range`, `amp velocity`,
   `noise amp velocity`, each LFO's rate, shape and destination at zero depth, and every noise
-  parameter at `noise level` 0) are set to their defaults in the curve.
-- The span, in seconds, is `held + release`, at most 10, where `held` is the longest attack plus
-  decay of the envelopes that sound, plus 0.25, and `release` the longest release of the amp
-  envelopes that sound; the noise envelopes sound while `noise level` is above 0. The note is released at the lower of `held` and
-  three quarters of the span.
-- The FM synthesizer's note is rendered the same way with its own voice code. Its `held` is the
-  longest time 1 + time 2 + time 3 of the carriers' envelopes, plus 0.25, and its `release` their
-  longest time 4. Values that cannot change its note (`voices`, `bend range`, every
+  parameter and noise envelope at `noise level` 0) are set to their defaults in the curve.
+- An envelope *settles* at its sustain anchor's time, or at its end without one; its *release*
+  is the time from its sustain anchor to its end, 0 without one. The span, in seconds, is
+  `held + release`, at most 10, where `held` is the latest settle of the envelopes that sound,
+  plus 0.25, and `release` the longest release of the amp envelopes that sound; the noise
+  envelopes sound while `noise level` is above 0. The note is released at the lower of `held`
+  and three quarters of the span.
+- The FM synthesizer's note is rendered the same way with its own voice code. Its `held` and
+  `release` come from the carriers' envelopes, each time divided by its keyboard rate factor at
+  A4. Values that cannot change its note (`voices`, `bend range`, every
   `op N velocity`, and the LFO's rate, delay, shape, key sync and `pitch mod sensitivity` while
   both LFO depths are 0) are set to their defaults in the curve.
 - The plot splits into two halves 12 logical pixels apart, each with its own left gutter, sharing

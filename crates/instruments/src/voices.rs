@@ -12,6 +12,11 @@ use crate::error::Error;
 /// How long a stolen voice fades out before its new note starts, in seconds.
 pub(crate) const STEAL_FADE_SECONDS: f32 = 0.003;
 
+/// The pool's amplitude envelope for an instrument whose own envelopes shape its sound: attack,
+/// decay and release in seconds and sustain. It only gates the voice; the voice stays busy while
+/// its sound [sounds](Sound::sounding).
+pub(crate) const GATE: [f32; 4] = [0.001, 0.001, 1.0, 0.003];
+
 /// The controller number of the sustain pedal.
 pub(crate) const SUSTAIN_PEDAL: u8 = 64;
 
@@ -21,14 +26,18 @@ pub(crate) trait Sound {
     /// voice fades.
     type Start: Copy;
 
+    /// What the instrument lends its sounds for each call, such as its baked envelopes: the
+    /// sound reads it but keeps no part of it.
+    type Context: ?Sized;
+
     /// Starts `note` at `velocity` (0 to 1).
-    fn start(&mut self, note: u8, velocity: f32, start: Self::Start);
+    fn start(&mut self, note: u8, velocity: f32, start: Self::Start, context: &Self::Context);
 
     /// Releases the note's other envelopes, if any.
-    fn release(&mut self);
+    fn release(&mut self, context: &Self::Context);
 
     /// Returns to silence at once.
-    fn reset(&mut self);
+    fn reset(&mut self, context: &Self::Context);
 
     /// Whether a note-off releases the note; `false` for a sound that plays to its end.
     fn gated(&self) -> bool {
@@ -113,8 +122,8 @@ impl<S: Sound> Voice<S> {
     }
 
     /// Returns to silence at once.
-    pub fn reset(&mut self) {
-        self.sound.reset();
+    pub fn reset(&mut self, context: &S::Context) {
+        self.sound.reset(context);
         self.amp.reset();
         self.held = false;
         self.sustained = false;
@@ -123,22 +132,29 @@ impl<S: Sound> Voice<S> {
     }
 
     /// Starts `note` at `velocity` from the envelope's current level, peaking at `peak`.
-    fn start(&mut self, note: u8, velocity: f32, peak: f32, age: u64, start: S::Start) {
+    fn start(
+        &mut self,
+        note: u8,
+        velocity: f32,
+        peak: f32,
+        (age, start): (u64, S::Start),
+        context: &S::Context,
+    ) {
         self.note = note;
         self.velocity = velocity;
         self.age = age;
         self.held = true;
         self.sustained = false;
         self.amp.gate_on(peak);
-        self.sound.start(note, velocity, start);
+        self.sound.start(note, velocity, start, context);
     }
 
     /// Releases the note.
-    pub fn release(&mut self) {
+    pub fn release(&mut self, context: &S::Context) {
         self.held = false;
         self.sustained = false;
         self.amp.gate_off();
-        self.sound.release();
+        self.sound.release(context);
     }
 }
 
@@ -206,7 +222,7 @@ impl<S: Sound> Pool<S> {
     /// Handles a note-on of `note` at `velocity` (0 to 1) among the first `limit` voices, with
     /// `amount` of velocity sensitivity. With `retrigger_fades`, a voice already playing the note
     /// fades out before it restarts, as a stolen one does; otherwise it restarts from its
-    /// envelope's current level.
+    /// envelope's current level. The sound starts with `start`, reading `context`.
     pub fn note_on(
         &mut self,
         note: u8,
@@ -214,7 +230,7 @@ impl<S: Sound> Pool<S> {
         limit: usize,
         amount: f32,
         retrigger_fades: bool,
-        start: S::Start,
+        (start, context): (S::Start, &S::Context),
     ) {
         let Some((i, steal)) = self.choose(note, limit) else {
             return;
@@ -232,12 +248,13 @@ impl<S: Sound> Pool<S> {
                 start,
             });
         } else {
-            voice.start(note, velocity, peak(velocity, amount), self.started, start);
+            let started = (self.started, start);
+            voice.start(note, velocity, peak(velocity, amount), started, context);
         }
     }
 
     /// Handles a note-off. A sound that is not [gated](Sound::gated) ignores it.
-    pub fn note_off(&mut self, note: u8) {
+    pub fn note_off(&mut self, note: u8, context: &S::Context) {
         let pedal = self.pedal;
         for voice in self.voices.iter_mut() {
             if let Some(pending) = voice.pending.as_mut().filter(|p| p.note == note && p.held) {
@@ -248,7 +265,7 @@ impl<S: Sound> Pool<S> {
                     voice.held = false;
                     voice.sustained = true;
                 } else if voice.sound.gated() {
-                    voice.release();
+                    voice.release(context);
                 } else {
                     voice.held = false;
                 }
@@ -257,12 +274,12 @@ impl<S: Sound> Pool<S> {
     }
 
     /// Handles the sustain pedal going down (`true`) or up.
-    pub fn set_pedal(&mut self, down: bool) {
+    pub fn set_pedal(&mut self, down: bool, context: &S::Context) {
         self.pedal = down;
         if !down {
             for voice in self.voices.iter_mut().filter(|v| v.sustained) {
                 if voice.sound.gated() {
-                    voice.release();
+                    voice.release(context);
                 } else {
                     voice.sustained = false;
                 }
@@ -284,7 +301,7 @@ impl<S: Sound> Pool<S> {
 
     /// The gain of voice `i` for this sample, 1 unless it is fading, and advances its fade; a
     /// fade that ends starts its pending note from silence, or frees the voice.
-    pub fn step_fade(&mut self, i: usize, amount: f32) -> f32 {
+    pub fn step_fade(&mut self, i: usize, amount: f32, context: &S::Context) -> f32 {
         let total = self.fade;
         let Some(voice) = self.voices.get_mut(i).filter(|v| v.fade > 0) else {
             return 1.0;
@@ -294,11 +311,12 @@ impl<S: Sound> Pool<S> {
         voice.fade -= 1;
         if voice.fade == 0 {
             let pending = voice.pending.take();
-            voice.reset();
+            voice.reset(context);
             if let Some(p) = pending {
-                voice.start(p.note, p.velocity, peak(p.velocity, amount), p.age, p.start);
+                let peak = peak(p.velocity, amount);
+                voice.start(p.note, p.velocity, peak, (p.age, p.start), context);
                 if !p.held {
-                    voice.release();
+                    voice.release(context);
                 }
             }
         }
@@ -306,9 +324,9 @@ impl<S: Sound> Pool<S> {
     }
 
     /// Every voice falls silent at once and the pedal lifts.
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, context: &S::Context) {
         for voice in self.voices.iter_mut() {
-            voice.reset();
+            voice.reset(context);
         }
         self.pedal = false;
     }
@@ -384,15 +402,16 @@ mod tests {
 
     impl Sound for Probe {
         type Start = bool;
+        type Context = ();
 
-        fn start(&mut self, _note: u8, _velocity: f32, gated: bool) {
+        fn start(&mut self, _note: u8, _velocity: f32, gated: bool, _context: &()) {
             self.gated = gated;
             self.starts += 1;
         }
 
-        fn release(&mut self) {}
+        fn release(&mut self, _context: &()) {}
 
-        fn reset(&mut self) {}
+        fn reset(&mut self, _context: &()) {}
 
         fn gated(&self) -> bool {
             self.gated
@@ -419,7 +438,7 @@ mod tests {
     fn test_choose_prefers_same_note_then_free_then_quietest_released_then_oldest() {
         let mut p = pool();
         for note in [60, 62, 64] {
-            p.note_on(note, 1.0, 3, 0.7, false, true);
+            p.note_on(note, 1.0, 3, 0.7, false, (true, &()));
         }
         // A repeated note takes its own voice.
         assert_eq!(p.choose(62, 3), Some((1, false)));
@@ -429,11 +448,11 @@ mod tests {
             v.amp.next_value();
         }
         // Release 64 and 62; let 62 fall further: it is the quietest released.
-        p.note_off(62);
+        p.note_off(62, &());
         for _ in 0..2_000 {
             p.voices[1].amp.next_value();
         }
-        p.note_off(64);
+        p.note_off(64, &());
         p.voices[2].amp.next_value();
         assert_eq!(p.choose(65, 3), Some((1, true)));
         // A higher voice limit offers a free voice first.
@@ -443,22 +462,22 @@ mod tests {
     #[test]
     fn test_sustain_pedal_holds_released_notes_until_lifted() {
         let mut p = pool();
-        p.note_on(60, 1.0, 4, 0.0, false, true);
+        p.note_on(60, 1.0, 4, 0.0, false, (true, &()));
         p.voices[0].amp.next_value();
-        p.set_pedal(true);
-        p.note_off(60);
+        p.set_pedal(true, &());
+        p.note_off(60, &());
         assert!(p.voices[0].sustained);
         assert_ne!(p.voices[0].amp.stage(), EnvelopeStage::Release);
-        p.set_pedal(false);
+        p.set_pedal(false, &());
         assert_eq!(p.voices[0].amp.stage(), EnvelopeStage::Release);
     }
 
     #[test]
     fn test_note_off_leaves_an_ungated_voice_playing() {
         let mut p = pool();
-        p.note_on(60, 1.0, 4, 0.0, false, false);
+        p.note_on(60, 1.0, 4, 0.0, false, (false, &()));
         p.voices[0].amp.next_value();
-        p.note_off(60);
+        p.note_off(60, &());
         assert!(!p.voices[0].held);
         assert_ne!(p.voices[0].amp.stage(), EnvelopeStage::Release);
     }
@@ -466,12 +485,12 @@ mod tests {
     #[test]
     fn test_retrigger_fades_then_restarts() {
         let mut p = pool();
-        p.note_on(60, 1.0, 4, 0.0, true, true);
+        p.note_on(60, 1.0, 4, 0.0, true, (true, &()));
         p.voices[0].amp.next_value();
-        p.note_on(60, 0.5, 4, 0.0, true, true);
+        p.note_on(60, 0.5, 4, 0.0, true, (true, &()));
         assert!(p.voices[0].fade > 0);
         while p.voices[0].fade > 0 {
-            p.step_fade(0, 0.0);
+            p.step_fade(0, 0.0, &());
         }
         assert_eq!(p.voices[0].sound.starts, 2);
         assert_eq!(p.voices[0].velocity, 0.5);
@@ -480,12 +499,12 @@ mod tests {
     #[test]
     fn test_fade_out_frees_the_voice() {
         let mut p = pool();
-        p.note_on(60, 1.0, 4, 0.0, false, true);
+        p.note_on(60, 1.0, 4, 0.0, false, (true, &()));
         p.voices[0].amp.next_value();
         p.fade_out(0);
         let mut last = 1.0;
         while p.voices[0].fade > 0 {
-            let share = p.step_fade(0, 0.0);
+            let share = p.step_fade(0, 0.0, &());
             assert!(share <= last);
             last = share;
         }
@@ -495,7 +514,7 @@ mod tests {
     #[test]
     fn test_sounding_sound_keeps_its_voice_busy_after_the_amp_ends() {
         let mut p = pool();
-        p.note_on(60, 1.0, 4, 0.0, false, true);
+        p.note_on(60, 1.0, 4, 0.0, false, (true, &()));
         p.voices[0].sound.sounding = true;
         p.voices[0].amp.reset();
         assert!(!p.voices[0].is_free());
@@ -509,20 +528,20 @@ mod tests {
     fn test_quietest_released_counts_the_sound_level() {
         let mut p = pool();
         for note in [60, 62] {
-            p.note_on(note, 1.0, 2, 0.0, false, true);
+            p.note_on(note, 1.0, 2, 0.0, false, (true, &()));
         }
         for v in p.voices.iter_mut() {
             v.amp.next_value();
         }
         // Voice 0 releasing but loud by its sound; voice 1's amp has ended, its sound still
         // sounds, quieter.
-        p.note_off(60);
+        p.note_off(60, &());
         for _ in 0..20_000 {
             p.voices[0].amp.next_value();
         }
         assert!(p.voices[0].amp.level() < 0.1);
         p.voices[0].sound.level = 0.9;
-        p.note_off(62);
+        p.note_off(62, &());
         p.voices[1].amp.reset();
         p.voices[1].sound.sounding = true;
         p.voices[1].sound.level = 0.2;

@@ -75,6 +75,17 @@ impl BakedEnvelope {
         }
     }
 
+    /// A one-shot envelope that is `value` throughout.
+    pub fn constant(value: f32) -> Self {
+        BakedEnvelope {
+            times: vec![0.0],
+            values: vec![value],
+            sustain: None,
+            attack_glide: MIN_GLIDE_SECONDS,
+            release_glide: MIN_GLIDE_SECONDS,
+        }
+    }
+
     /// The number of points in the table.
     pub fn len(&self) -> usize {
         self.times.len()
@@ -387,6 +398,11 @@ mod tests {
         assert_eq!(table.value_at(1.0e9), 12.0);
         assert_eq!(table.value_at(f32::NEG_INFINITY), -12.0);
         assert_eq!(KeyTable::constant(3.0).value_at(64.2), 3.0);
+        let flat = BakedEnvelope::constant(-12.0);
+        assert_eq!(
+            (flat.value_at(3.0), flat.end(), flat.sustain()),
+            (-12.0, 0.0, None)
+        );
         Ok(())
     }
 }

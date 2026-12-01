@@ -11,8 +11,6 @@
 //!   spread and voices.
 //! - `envelope`: [`Adsr`], an attack, decay, sustain and release envelope of exponential
 //!   segments, retriggered from its current level, and its [`EnvelopeStage`].
-//! - `rate_level`: [`RateLevel`], a four-segment envelope of times and levels whose segments
-//!   are straight lines that take their set times, and its [`RateLevelStage`].
 //! - `curve`: [`Curve`], an automation curve of cubic Bézier segments that is a function of
 //!   time, read through a [`Cursor`].
 //! - `bezier`: cubic Bézier segments kept functions of x, shared by both kinds of curve.
@@ -38,7 +36,6 @@ mod envelope;
 mod error;
 mod instrument_curve;
 mod lfo;
-mod rate_level;
 mod shape;
 pub mod sync;
 
@@ -54,5 +51,4 @@ pub use instrument_curve::{
     ValueRange, check_anchors,
 };
 pub use lfo::Lfo;
-pub use rate_level::{RateLevel, Stage as RateLevelStage};
 pub use shape::Shape;

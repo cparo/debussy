@@ -28,6 +28,7 @@ const MIGRATIONS: &[Migration] = &[
     ten_to_eleven,
     eleven_to_twelve,
     twelve_to_thirteen,
+    thirteen_to_fourteen,
 ];
 
 /// Version 2 added optional `from_side` and `to_side` to connections (ADR-0058); a version 1
@@ -115,6 +116,97 @@ fn twelve_to_thirteen(value: Value) -> Result<Value, String> {
 
 /// Version 11 added optional sampler `zones` to instrument nodes (ADR-0154); a version 10
 /// instrument has none, so nothing changes.
+/// Version 14 drew the synthesizers' envelopes and the FM synthesizer's keyboard scaling as
+/// curves, an optional `curves` map on an instrument node (ADR-0182), and removed the parameters
+/// they replace. A version 13 instrument has no curves, so it plays the defaults; its values for
+/// the removed parameters are dropped, and so are the curve ports assigned to them and the
+/// automation wires into those ports, which no longer have a parameter to drive. No release
+/// wrote those parameters, so nothing is converted.
+fn thirteen_to_fourteen(mut value: Value) -> Result<Value, String> {
+    let mut dropped: Vec<(u64, u64)> = Vec::new();
+    if let Some(nodes) = value.get_mut("nodes").and_then(Value::as_array_mut) {
+        for node in nodes {
+            let id = node.get("id").and_then(Value::as_u64);
+            let Some(kind) = node.get_mut("kind") else {
+                continue;
+            };
+            if kind.get("kind").and_then(Value::as_str) != Some("instrument") {
+                continue;
+            }
+            let instrument = kind
+                .get("instrument")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            if let Some(parameters) = kind.get_mut("parameters").and_then(Value::as_object_mut) {
+                parameters.retain(|name, _| !removed_in_fourteen(&instrument, name));
+            }
+            if let Some(ports) = node.get_mut("curve_ports").and_then(Value::as_object_mut) {
+                ports.retain(|name, port| {
+                    let removed = removed_in_fourteen(&instrument, name);
+                    if let (true, Some(id), Some(port)) = (removed, id, port.as_u64()) {
+                        dropped.push((id, port));
+                    }
+                    !removed
+                });
+            }
+        }
+    }
+    if let Some(connections) = value.get_mut("connections").and_then(Value::as_array_mut) {
+        connections.retain(|c| {
+            let to = c.get("to");
+            let is_port =
+                to.and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("curve_port");
+            let node = to.and_then(|t| t.get("node")).and_then(Value::as_u64);
+            let port = to.and_then(|t| t.get("port")).and_then(Value::as_u64);
+            !(is_port && node.zip(port).is_some_and(|key| dropped.contains(&key)))
+        });
+    }
+    Ok(value)
+}
+
+/// Whether version 14 removed the parameter `name` of instrument kind `kind`: the
+/// Subtractive Synth's four envelopes' times and levels, and the FM Synth's envelope times and
+/// levels and keyboard scaling.
+fn removed_in_fourteen(kind: &str, name: &str) -> bool {
+    let ends = |prefixes: &[&str], suffixes: &[&str]| {
+        prefixes.iter().any(|p| {
+            name.strip_prefix(p)
+                .is_some_and(|rest| suffixes.contains(&rest))
+        })
+    };
+    match kind {
+        "synth" => ends(
+            &["amp ", "filter ", "noise amp ", "noise filter "],
+            &["attack", "decay", "sustain", "release"],
+        ),
+        "fm" => {
+            let numbered = ["time 1", "time 2", "time 3", "time 4"]
+                .into_iter()
+                .chain(["level 1", "level 2", "level 3", "level 4"]);
+            let operator = name
+                .strip_prefix("op ")
+                .and_then(|rest| rest.split_once(' '))
+                .filter(|(n, _)| matches!(*n, "1" | "2" | "3" | "4" | "5" | "6"))
+                .map(|(_, rest)| rest);
+            let scaling = [
+                "break point",
+                "left depth",
+                "right depth",
+                "left curve",
+                "right curve",
+                "rate scaling",
+            ];
+            name.strip_prefix("pitch ")
+                .is_some_and(|rest| numbered.clone().any(|n| n == rest))
+                || operator.is_some_and(|rest| {
+                    numbered.clone().any(|n| n == rest) || scaling.contains(&rest)
+                })
+        }
+        _ => false,
+    }
+}
+
 fn ten_to_eleven(value: Value) -> Result<Value, String> {
     Ok(value)
 }
@@ -300,6 +392,7 @@ mod tests {
     use crate::format::{
         SavedAccidental, SavedKey, SavedLayout, SavedLetter, SavedNodeKind, SavedTrackKind,
     };
+    use std::collections::BTreeMap;
     use std::error::Error as StdError;
 
     const V1: &str =
@@ -526,6 +619,83 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_migrates_version_thirteen_dropping_removed_synth_parameters()
+    -> Result<(), Box<dyn StdError>> {
+        let synth = r#"{"id":1,"kind":{"kind":"instrument","instrument":"synth",
+            "parameters":{"amp attack":0.1,"noise amp velocity":0.5,"cutoff":900.0}},
+            "curve_ports":{"amp release":1,"cutoff":2}}"#;
+        let fm = r#"{"id":2,"kind":{"kind":"instrument","instrument":"fm",
+            "parameters":{"op 3 time 2":1.0,"op 3 level":-6.0,"op 1 left depth":9.0,
+            "pitch level 4":2.0,"op 2 level 1":-3.0}},"curve_ports":{}}"#;
+        let curve_into = |id: u64, node: u64, port: u32| {
+            format!(
+                r#"{{"id":{id},"from":{{"kind":"curve","id":9}},"output":0,
+                "to":{{"kind":"curve_port","node":{node},"port":{port}}},"input":0,"pan":0.0}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"format_version":13,"sample_rate":48000,"tracks":[],
+            "connections":[{},{}],"nodes":[{synth},{fm}],
+            "tempo":{{"bpm":90.0,"beats_per_bar":3,"beat_unit":4}},
+            "curves":[{{"id":9,"name":"c","points":[]}}],"sequences":[]}}"#,
+            curve_into(20, 1, 1),
+            curve_into(21, 1, 2)
+        );
+        let project = parse(Path::new("p"), &text)?;
+        let SavedNodeKind::Instrument { parameters, .. } = &project.nodes[0].kind else {
+            return Err("not an instrument".into());
+        };
+        assert_eq!(
+            parameters.keys().collect::<Vec<_>>(),
+            ["cutoff", "noise amp velocity"]
+        );
+        assert_eq!(
+            project.nodes[0].curve_ports,
+            BTreeMap::from([("cutoff".to_owned(), 2)])
+        );
+        assert_eq!(project.connections.len(), 1);
+        assert_eq!(project.connections[0].id, 21);
+        let SavedNodeKind::Instrument { parameters, .. } = &project.nodes[1].kind else {
+            return Err("not an instrument".into());
+        };
+        assert_eq!(parameters.keys().collect::<Vec<_>>(), ["op 3 level"]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_removed_in_fourteen() {
+        for name in ["amp sustain", "filter attack", "noise filter release"] {
+            assert!(removed_in_fourteen("synth", name), "{name}");
+        }
+        for name in [
+            "amp velocity",
+            "noise amp velocity",
+            "envelope amount",
+            "cutoff",
+        ] {
+            assert!(!removed_in_fourteen("synth", name), "{name}");
+        }
+        for name in [
+            "op 6 time 4",
+            "op 1 rate scaling",
+            "pitch time 1",
+            "op 2 right curve",
+        ] {
+            assert!(removed_in_fourteen("fm", name), "{name}");
+        }
+        for name in [
+            "op 1 level",
+            "op 7 time 1",
+            "op 1 velocity",
+            "feedback",
+            "pitch level 5",
+        ] {
+            assert!(!removed_in_fourteen("fm", name), "{name}");
+        }
+        assert!(!removed_in_fourteen("sampler", "amp attack"));
+    }
+
+    #[test]
     fn test_depth_ignores_brackets_in_strings() {
         assert_eq!(depth(r#"{"a":[[1]],"b":"[[[[{{"}"#), 3);
         assert_eq!(depth(r#"["\"[[[" ]"#), 1);
@@ -533,12 +703,12 @@ mod tests {
 
     #[test]
     fn test_parse_refuses_newer_and_deep_files() {
-        let newer = V1.replace("\"format_version\":1", "\"format_version\":14");
+        let newer = V1.replace("\"format_version\":1", "\"format_version\":15");
         assert!(matches!(
             parse(Path::new("p"), &newer),
             Err(Error::NewerFormat {
-                found: 14,
-                supported: 13,
+                found: 15,
+                supported: 14,
                 ..
             })
         ));

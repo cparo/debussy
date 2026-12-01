@@ -1,12 +1,17 @@
 //! The synthesizer run in a processing graph from an event source, every block inside the
 //! real-time guard: note timing, release, voice stealing, pitch bend, velocity, reset and every
-//! parameter's range; and the note display's preview against the synth it pictures. The FM
-//! synthesizer runs under the same guard.
+//! parameter's range, every curve's extremes, a curve drawn while a note plays; and the note
+//! display's preview against the synth it pictures. The FM synthesizer runs under the same
+//! guard.
 
+use std::collections::BTreeMap;
 use std::error::Error as StdError;
 
 use audio_buffers::Layout;
-use instruments::{MAX_VOICES, instrument, note_curve, parameter_infos};
+use instruments::{
+    CurveRole, InstrumentCurve, MAX_VOICES, bake_curves, curve_specs, instrument, note_curve,
+    parameter_infos,
+};
 use realtime_guard::{GuardAllocator, assert_realtime};
 use signal_graph::{Config, Event, Graph, Message, NodeId, Parameter, Runner};
 
@@ -14,6 +19,28 @@ use signal_graph::{Config, Event, Graph, Message, NodeId, Parameter, Runner};
 static ALLOCATOR: GuardAllocator = GuardAllocator;
 
 type TestResult = Result<(), Box<dyn StdError>>;
+
+/// `drawn` as a map by name.
+fn map(drawn: &[(&str, InstrumentCurve)]) -> BTreeMap<String, InstrumentCurve> {
+    drawn
+        .iter()
+        .map(|(name, c)| ((*name).to_owned(), c.clone()))
+        .collect()
+}
+
+/// An amplitude envelope from silence up to 0 dB over `attack` seconds, down to `sustain` dB
+/// over 0.2 s, held, and down to silence over `release`, each a straight line in dB.
+fn amp(attack: f64, sustain: f32, release: f64) -> InstrumentCurve {
+    InstrumentCurve::lines(
+        &[
+            (0.0, -96.0),
+            (attack, 0.0),
+            (attack + 0.2, sustain),
+            (attack + 0.2 + release, -96.0),
+        ],
+        Some(2),
+    )
+}
 
 const RATE: u32 = 48_000;
 const BLOCK: usize = 128;
@@ -35,6 +62,16 @@ impl Rig {
 
     /// An instrument of kind `kind` with each `(name, value)` set before it is added.
     fn of(kind: &str, settings: &[(&str, f32)]) -> Result<Self, Box<dyn StdError>> {
+        Rig::drawn(kind, settings, &[])
+    }
+
+    /// An instrument of kind `kind` with each `(name, value)` set and the curves `drawn` before
+    /// it is added.
+    fn drawn(
+        kind: &str,
+        settings: &[(&str, f32)],
+        drawn: &[(&str, InstrumentCurve)],
+    ) -> Result<Self, Box<dyn StdError>> {
         let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
         let node = instrument(kind).ok_or("no such instrument")?;
         for parameter in node.parameters() {
@@ -43,6 +80,9 @@ impl Rig {
             }
         }
         let synth = graph.add_node(node);
+        if let Some(data) = bake_curves(kind, &map(drawn)) {
+            graph.set_node_data(synth, data)?;
+        }
         let source = graph.add_event_source();
         let sink = graph.add_sink(Layout::Stereo);
         graph.connect(source, 0, synth, 0)?;
@@ -55,6 +95,14 @@ impl Rig {
             source,
             sink,
         })
+    }
+
+    /// Draws `drawn` on the running instrument of kind `kind`, from the next block.
+    fn draw(&mut self, kind: &str, drawn: &[(&str, InstrumentCurve)]) -> TestResult {
+        let data = bake_curves(kind, &map(drawn)).ok_or("no curves")?;
+        self.graph.set_node_data(self.synth, data)?;
+        self.graph.commit()?;
+        Ok(())
     }
 
     fn parameter(&self, name: &str) -> Result<Parameter, Box<dyn StdError>> {
@@ -154,20 +202,37 @@ fn frequency(signal: &[f32]) -> f32 {
     }
 }
 
-/// A plain patch: one saw, the filter open, no filter envelope, full sustain.
+/// An amplitude envelope like [`amp`]`(attack, −1.94, 0.25)` whose attack rises fast from
+/// silence and eases into its peak, as an amplitude ramp does.
+fn eased(attack: f64) -> InstrumentCurve {
+    let mut curve = amp(attack, -1.94, 0.25);
+    curve.anchors[0].out_handle = modulation::AnchorHandle::new(0.0, 72.0);
+    curve.anchors[1].in_handle = modulation::AnchorHandle::new(-attack / 2.0, 0.0);
+    curve
+}
+
+/// A plain patch: one saw, the filter open, no filter envelope, and with [`plain_amp`], full
+/// sustain.
 const PLAIN: &[(&str, f32)] = &[
     ("osc 2 level", 0.0),
     ("cutoff", 20_000.0),
     ("envelope amount", 0.0),
-    ("amp attack", 0.001),
-    ("amp sustain", 1.0),
-    ("amp release", 0.05),
     ("gain", 0.0),
 ];
 
+/// The plain patch's amplitude envelope: up in 1 ms, held at 0 dB, released over 50 ms.
+fn plain_amp() -> Vec<(&'static str, InstrumentCurve)> {
+    vec![("amp envelope", amp(0.001, 0.0, 0.05))]
+}
+
+/// A synth playing [`PLAIN`] and [`plain_amp`] with each `(name, value)` of `extra` set.
+fn plain(extra: &[(&str, f32)]) -> Result<Rig, Box<dyn StdError>> {
+    Rig::drawn("synth", &[PLAIN, extra].concat(), &plain_amp())
+}
+
 #[test]
 fn test_note_on_sounds_from_its_frame_and_silence_before() -> TestResult {
-    let mut rig = Rig::new(PLAIN)?;
+    let mut rig = plain(&[])?;
     let at = 300;
     let out = rig.render(2 * BLOCK + 512, &[(at, on(60, 100)?)])?;
     assert!(out[..at].iter().all(|&s| s == 0.0), "sound before the note");
@@ -177,7 +242,7 @@ fn test_note_on_sounds_from_its_frame_and_silence_before() -> TestResult {
 
 #[test]
 fn test_note_off_decays_to_silence_after_the_release() -> TestResult {
-    let mut rig = Rig::new(PLAIN)?;
+    let mut rig = plain(&[])?;
     let out = rig.render(4_096, &[(0, on(60, 100)?), (2_048, off(60)?)])?;
     assert!(rms(&out[1_024..2_048]) > 0.1);
     // 50 ms release covers 99% in 2 400 frames; well past it, nothing is left.
@@ -192,14 +257,17 @@ fn test_note_off_decays_to_silence_after_the_release() -> TestResult {
 
 #[test]
 fn test_seventeenth_note_steals_without_a_click() -> TestResult {
-    let mut rig = Rig::new(&[
-        ("voices", 16.0),
-        ("osc 2 level", 0.0),
-        ("cutoff", 2_000.0),
-        ("envelope amount", 0.0),
-        ("amp attack", 0.01),
-        ("gain", -24.0),
-    ])?;
+    let mut rig = Rig::drawn(
+        "synth",
+        &[
+            ("voices", 16.0),
+            ("osc 2 level", 0.0),
+            ("cutoff", 2_000.0),
+            ("envelope amount", 0.0),
+            ("gain", -24.0),
+        ],
+        &[("amp envelope", eased(0.01))],
+    )?;
     let mut events = Vec::new();
     for k in 0..=MAX_VOICES {
         // Low notes, one every 512 frames, all held.
@@ -227,7 +295,7 @@ fn test_seventeenth_note_steals_without_a_click() -> TestResult {
 
 #[test]
 fn test_pitch_bend_up_two_semitones_raises_the_frequency() -> TestResult {
-    let mut rig = Rig::new(&[PLAIN, &[("osc 1 wave", 2.0)]].concat())?;
+    let mut rig = plain(&[("osc 1 wave", 2.0)])?;
     let before = rig.render(9_600, &[(0, on(57, 100)?)])?;
     let bend = Message::pitch_bend(0, 16_383).ok_or("bad bend")?;
     let after = rig.render(9_600, &[(0, bend)])?;
@@ -245,8 +313,8 @@ fn test_pitch_bend_up_two_semitones_raises_the_frequency() -> TestResult {
 
 #[test]
 fn test_higher_velocity_is_louder() -> TestResult {
-    let mut soft = Rig::new(PLAIN)?;
-    let mut loud = Rig::new(PLAIN)?;
+    let mut soft = plain(&[])?;
+    let mut loud = plain(&[])?;
     let s = soft.render(4_096, &[(0, on(60, 30)?)])?;
     let l = loud.render(4_096, &[(0, on(60, 120)?)])?;
     assert!(rms(&l[1_024..]) > 1.5 * rms(&s[1_024..]));
@@ -255,15 +323,15 @@ fn test_higher_velocity_is_louder() -> TestResult {
 
 #[test]
 fn test_reset_silences_at_once_and_releases_the_pedal() -> TestResult {
-    let mut rig = Rig::new(&[("amp release", 5.0)])?;
+    let mut rig = Rig::drawn("synth", &[], &[("amp envelope", amp(0.005, -1.94, 5.0))])?;
     let pedal = Message::control_change(0, 64, 127).ok_or("bad pedal")?;
     rig.render(2_048, &[(0, pedal), (0, on(60, 100)?), (100, off(60)?)])?;
     rig.runner.reset();
     let out = rig.render(1_024, &[])?;
     assert_eq!(peak(&out), 0.0);
     // The pedal is up after the reset: a new note's release is not held.
-    // Held by the pedal it would stay at the 0.8 sustain; released over 5 s, a second in, it
-    // is near 0.32 of the peak.
+    // Held by the pedal it would stay at the −1.94 dB sustain; released over 5 s, a second
+    // in, it is near −21 dB.
     let out = rig.render(48_000, &[(0, on(62, 100)?), (512, off(62)?)])?;
     assert!(peak(&out[out.len() - 1_024..]) < 0.6 * peak(&out[..1_024]));
     Ok(())
@@ -317,8 +385,72 @@ fn every_parameter_at_its_limits(kind: &str) -> TestResult {
 }
 
 #[test]
+fn test_every_curve_at_its_extremes_plays_finite_bounded_audio() -> TestResult {
+    every_curve_at_its_extremes("synth")
+}
+
+/// Every curve of instrument kind `kind` drawn at the bottom and the top of its range, and as a
+/// steep zig-zag of the most anchors across it, plays a chord as finite, bounded audio, and a
+/// reset silences it.
+fn every_curve_at_its_extremes(kind: &str) -> TestResult {
+    let chord = [
+        (0, on(48, 127)?),
+        (0, on(67, 64)?),
+        (0, on(96, 1)?),
+        (3_000, off(48)?),
+    ];
+    for spec in curve_specs(kind).ok_or("no such instrument")? {
+        let (low, high) = (spec.range.min, spec.range.max);
+        let curves = match spec.role {
+            CurveRole::Envelope => {
+                let zigzag: Vec<(f64, f32)> = (0..modulation::MAX_ANCHORS)
+                    .map(|i| (i as f64 * 0.001, if i % 2 == 0 { low } else { high }))
+                    .collect();
+                vec![
+                    InstrumentCurve::lines(&[(0.0, low)], None),
+                    InstrumentCurve::lines(&[(0.0, high), (0.01, high)], Some(1)),
+                    InstrumentCurve::lines(&zigzag, Some(31)),
+                ]
+            }
+            CurveRole::Key => vec![
+                InstrumentCurve::lines(&[(0.0, low), (127.0, high)], None),
+                InstrumentCurve::lines(&[(0.0, high), (127.0, low)], None),
+            ],
+        };
+        for curve in curves {
+            assert_eq!(spec.check(&curve), Ok(()), "{}", spec.name);
+            let mut rig = Rig::drawn(kind, &[], &[(spec.name.as_str(), curve)])?;
+            let out = rig.render(6_144, &chord)?;
+            assert!(out.iter().all(|s| s.is_finite()), "{}", spec.name);
+            assert!(peak(&out) < 64.0, "{}: peak {}", spec.name, peak(&out));
+            rig.runner.reset();
+            assert_eq!(peak(&rig.render(BLOCK, &[])?), 0.0, "{}", spec.name);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn test_curve_drawn_while_a_note_plays_takes_effect_without_a_jump() -> TestResult {
+    let mut rig = plain(&[])?;
+    // Past the 0.2 s decay to the sustain.
+    let held = rig.render(12_288, &[(0, on(60, 100)?)])?;
+    // The sustain lowered by 24 dB while the note holds: the voice keeps playing, at once at
+    // the new level, and nothing allocates (every block runs inside the guard).
+    rig.draw("synth", &[("amp envelope", amp(0.001, -24.0, 0.05))])?;
+    let quieter = rig.render(4_096, &[])?;
+    assert!(rms(&quieter) > 0.0, "the voice stopped");
+    let ratio = rms(&quieter[1_024..]) / rms(&held[10_240..]);
+    assert!((ratio - dsp::db_to_gain(-24.0)).abs() < 0.01, "{ratio}");
+    // Released after the change: it falls silent over the new release.
+    let out = rig.render(9_600, &[(0, off(60)?)])?;
+    assert!(peak(&out[4_800..]) < 1e-4);
+    Ok(())
+}
+
+#[test]
 fn test_filter_order_change_takes_effect_from_rest() -> TestResult {
-    let mut rig = Rig::new(PLAIN)?;
+    let mut rig = plain(&[])?;
     let order = rig.parameter("filter order")?;
     // Stopped-only: the UI changes it only while stopped, but a held note may still sound.
     for value in [4.0, 1.0, 3.0, 2.0] {
@@ -375,7 +507,8 @@ fn values_of(kind: &str, settings: &[(&str, f32)]) -> Result<Vec<f32>, Box<dyn S
 
 #[test]
 fn test_render_matches_the_live_synth() -> TestResult {
-    // The LFO on the cutoff, a pulse and the 24 dB order, and settings the preview ignores.
+    // The LFO on the cutoff, a pulse and the 24 dB order, drawn envelopes, and settings the
+    // preview ignores.
     let settings = [
         ("lfo depth", 0.5),
         ("lfo destination", 1.0),
@@ -384,15 +517,21 @@ fn test_render_matches_the_live_synth() -> TestResult {
         ("filter order", 4.0),
         ("voices", 3.0),
         ("amp velocity", 0.2),
-        ("amp release", 0.1),
     ];
-    let curve = note_curve("synth", &values(&settings)?, RATE).ok_or("no curve")?;
+    let drawn = [
+        ("amp envelope", amp(0.005, -6.0, 0.1)),
+        (
+            "filter envelope",
+            InstrumentCurve::lines(&[(0.0, 0.0), (0.05, 1.0), (0.3, 0.2), (0.4, 0.0)], Some(2)),
+        ),
+    ];
+    let curve = note_curve("synth", &values(&settings)?, &map(&drawn), RATE).ok_or("no curve")?;
     let note = curve.render();
     let samples = note.samples();
     // Under a second at 48 kHz.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let gate_off = (curve.gate_off() * RATE as f32).round() as usize;
-    let mut rig = Rig::new(&settings)?;
+    let mut rig = Rig::drawn("synth", &settings, &drawn)?;
     let frames = samples.len().div_ceil(BLOCK) * BLOCK;
     let out = rig.render(frames, &[(0, on(69, 127)?), (gate_off, off(69)?)])?;
     assert!(peak(samples) > 0.01);
@@ -402,13 +541,13 @@ fn test_render_matches_the_live_synth() -> TestResult {
 
 #[test]
 fn test_render_leaves_a_live_synth_unchanged() -> TestResult {
-    let (mut with, mut without) = (Rig::new(PLAIN)?, Rig::new(PLAIN)?);
+    let (mut with, mut without) = (plain(&[])?, plain(&[])?);
     let events = [(0, on(60, 100)?)];
     assert_eq!(
         with.render(1_024, &events)?,
         without.render(1_024, &events)?
     );
-    let curve = note_curve("synth", &values(PLAIN)?, RATE).ok_or("no curve")?;
+    let curve = note_curve("synth", &values(PLAIN)?, &map(&plain_amp()), RATE).ok_or("no curve")?;
     let _note = curve.render();
     assert_eq!(with.render(1_024, &[])?, without.render(1_024, &[])?);
     Ok(())
@@ -424,15 +563,19 @@ fn fnv(signal: &[f32]) -> u64 {
 }
 
 /// A busy polyphonic passage: more notes than voices so some are stolen, the pedal, a bend and
-/// the LFO on, from a synth with `settings`; the hash of what it plays.
-fn passage_hash(settings: &[(&str, f32)]) -> Result<u64, Box<dyn StdError>> {
+/// the LFO on, from a synth with `settings` and the curves `drawn`; the hash of what it plays.
+fn passage_hash(
+    settings: &[(&str, f32)],
+    drawn: &[(&str, InstrumentCurve)],
+) -> Result<u64, Box<dyn StdError>> {
     let base = [
         ("voices", 4.0),
         ("lfo depth", 0.3),
         ("lfo destination", 1.0),
-        ("amp release", 0.2),
     ];
-    let mut rig = Rig::new(&[&base[..], settings].concat())?;
+    let mut curves = vec![("amp envelope", amp(0.005, -1.94, 0.2))];
+    curves.extend(drawn.iter().cloned());
+    let mut rig = Rig::drawn("synth", &[&base[..], settings].concat(), &curves)?;
     let pedal = |value| Message::control_change(0, 64, value).ok_or("bad pedal");
     let bend = Message::pitch_bend(0, 12_000).ok_or("bad bend")?;
     let mut events = Vec::new();
@@ -455,15 +598,16 @@ fn passage_hash(settings: &[(&str, f32)]) -> Result<u64, Box<dyn StdError>> {
     Ok(fnv(&rig.render(24 * 1_024, &events)?))
 }
 
-/// What [`passage_hash`] gave on the synth before it had a noise chain, in a debug build on
-/// macOS (the CI platform) with the pinned toolchain. Optimisation and the toolchain change the
-/// float bits, so a release build skips the comparison.
-const PASSAGE_HASH: u64 = 7_405_122_753_940_154_866;
+/// What [`passage_hash`] gave with no noise chain sounding, once envelopes were drawn
+/// (ADR-0182), in a debug build on macOS (the CI platform) with the pinned toolchain.
+/// Optimisation and the toolchain change the float bits, so a release build skips the
+/// comparison.
+const PASSAGE_HASH: u64 = 6_423_514_124_176_779_204;
 
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "the hash is of a debug build")]
-fn test_passage_plays_as_before_the_noise_chain() -> TestResult {
-    assert_eq!(passage_hash(&[])?, PASSAGE_HASH);
+fn test_passage_plays_as_before() -> TestResult {
+    assert_eq!(passage_hash(&[], &[])?, PASSAGE_HASH);
     Ok(())
 }
 
@@ -474,11 +618,6 @@ const NOISE_MOVED: &[(&str, f32)] = &[
     ("noise filter gain", -6.0),
     ("noise filter q", 4.0),
     ("noise filter envelope amount", 3.0),
-    ("noise filter attack", 0.1),
-    ("noise filter release", 2.0),
-    ("noise amp attack", 0.05),
-    ("noise amp sustain", 0.5),
-    ("noise amp release", 5.0),
     ("noise amp velocity", 0.0),
     ("noise lfo rate", 9.0),
     ("noise lfo shape", 5.0),
@@ -489,29 +628,46 @@ const NOISE_MOVED: &[(&str, f32)] = &[
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "the hash is of a debug build")]
 fn test_noise_at_level_zero_plays_as_before_whatever_its_settings() -> TestResult {
-    assert_eq!(passage_hash(NOISE_MOVED)?, PASSAGE_HASH);
+    assert_eq!(passage_hash(NOISE_MOVED, &noise_drawn())?, PASSAGE_HASH);
     assert_ne!(
-        passage_hash(&[NOISE_MOVED, &[("noise level", 0.5)]].concat())?,
+        passage_hash(
+            &[NOISE_MOVED, &[("noise level", 0.5)]].concat(),
+            &noise_drawn()
+        )?,
         PASSAGE_HASH
     );
     Ok(())
+}
+
+/// Both noise envelopes off their defaults.
+fn noise_drawn() -> Vec<(&'static str, InstrumentCurve)> {
+    vec![
+        (
+            "noise filter envelope",
+            InstrumentCurve::lines(&[(0.0, 0.0), (0.1, 1.0), (0.4, 0.3), (2.4, 0.0)], Some(2)),
+        ),
+        ("noise amp envelope", amp(0.05, -6.0, 5.0)),
+    ]
 }
 
 #[test]
 fn test_noise_outlasts_the_amp_envelope_then_falls_silent() -> TestResult {
     // The oscillators silent: only the noise sounds, released over 0.5 s against the amp's 50 ms.
     let noise = |level| {
-        Rig::new(
+        let mut drawn = plain_amp();
+        drawn.push(("noise amp envelope", amp(0.005, -1.94, 0.5)));
+        Rig::drawn(
+            "synth",
             &[
                 PLAIN,
                 &[
                     ("osc 1 level", 0.0),
                     ("noise level", level),
-                    ("noise amp release", 0.5),
                     ("voices", 1.0),
                 ],
             ]
             .concat(),
+            &drawn,
         )
     };
     let mut rig = noise(1.0)?;
@@ -539,20 +695,20 @@ fn test_render_matches_the_live_synth_with_noise() -> TestResult {
         ("noise level", 0.7),
         ("noise type", 1.0),
         ("noise filter envelope amount", 2.0),
-        ("noise amp release", 0.3),
         ("noise lfo depth", 0.5),
         ("noise lfo shape", 5.0),
         ("noise lfo destination", 1.0),
         ("voices", 3.0),
         ("noise amp velocity", 0.2),
     ];
-    let curve = note_curve("synth", &values(&settings)?, RATE).ok_or("no curve")?;
+    let drawn = [("noise amp envelope", amp(0.005, -1.94, 0.3))];
+    let curve = note_curve("synth", &values(&settings)?, &map(&drawn), RATE).ok_or("no curve")?;
     let note = curve.render();
     let samples = note.samples();
     // Under a second at 48 kHz.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let gate_off = (curve.gate_off() * RATE as f32).round() as usize;
-    let mut rig = Rig::new(&settings)?;
+    let mut rig = Rig::drawn("synth", &settings, &drawn)?;
     let frames = samples.len().div_ceil(BLOCK) * BLOCK;
     let out = rig.render(frames, &[(0, on(69, 127)?), (gate_off, off(69)?)])?;
     assert!(peak(samples) > 0.01);
@@ -560,31 +716,40 @@ fn test_render_matches_the_live_synth_with_noise() -> TestResult {
     Ok(())
 }
 
-/// A plain FM patch: algorithm 32 with operator 1 alone at 0 dB, a flat envelope released over
-/// 50 ms, and 0 dB gain.
+/// A plain FM patch: algorithm 32 with operator 1 alone at 0 dB, and 0 dB gain; with
+/// [`fm_flat`], every operator's envelope flat and released over 50 ms.
 const FM_PLAIN: &[(&str, f32)] = &[
     ("algorithm", 31.0),
-    ("op 1 time 1", 0.001),
-    ("op 1 level 1", 0.0),
-    ("op 1 level 2", 0.0),
-    ("op 1 level 3", 0.0),
-    ("op 1 time 4", 0.05),
     ("op 2 level", -96.0),
     ("op 3 level", -96.0),
     ("op 4 level", -96.0),
     ("op 5 level", -96.0),
     ("op 6 level", -96.0),
-    ("op 2 time 4", 0.05),
-    ("op 3 time 4", 0.05),
-    ("op 4 time 4", 0.05),
-    ("op 5 time 4", 0.05),
-    ("op 6 time 4", 0.05),
     ("gain", 0.0),
 ];
 
+/// Every operator's envelope up in 1 ms, held at 0 dB, released over 50 ms.
+fn fm_flat() -> Vec<(&'static str, InstrumentCurve)> {
+    let flat = InstrumentCurve::lines(
+        &[(0.0, -96.0), (0.001, 0.0), (0.002, 0.0), (0.052, -96.0)],
+        Some(2),
+    );
+    [
+        "op 1 envelope",
+        "op 2 envelope",
+        "op 3 envelope",
+        "op 4 envelope",
+        "op 5 envelope",
+        "op 6 envelope",
+    ]
+    .into_iter()
+    .map(|name| (name, flat.clone()))
+    .collect()
+}
+
 #[test]
 fn test_fm_note_on_off_and_a_parameter_change_mid_block() -> TestResult {
-    let mut rig = Rig::of("fm", FM_PLAIN)?;
+    let mut rig = Rig::drawn("fm", FM_PLAIN, &fm_flat())?;
     let at = 300;
     let out = rig.render(4 * BLOCK, &[(at, on(69, 127)?)])?;
     assert!(out[..at].iter().all(|&s| s == 0.0), "sound before the note");
@@ -610,7 +775,7 @@ fn test_fm_note_on_off_and_a_parameter_change_mid_block() -> TestResult {
 
 #[test]
 fn test_fm_seventeenth_note_steals_and_reset_silences() -> TestResult {
-    let mut rig = Rig::of("fm", &[FM_PLAIN, &[("voices", 16.0)]].concat())?;
+    let mut rig = Rig::drawn("fm", &[FM_PLAIN, &[("voices", 16.0)]].concat(), &fm_flat())?;
     let notes: Result<Vec<_>, _> = (0..17)
         .map(|i| on(40 + i, 100).map(|m| (i as usize * 64, m)))
         .collect();
@@ -627,6 +792,11 @@ fn test_fm_every_parameter_at_its_limits_plays_finite_bounded_audio() -> TestRes
 }
 
 #[test]
+fn test_fm_every_curve_at_its_extremes_plays_finite_bounded_audio() -> TestResult {
+    every_curve_at_its_extremes("fm")
+}
+
+#[test]
 fn test_fm_render_matches_the_live_synth() -> TestResult {
     // The LFO on pitch and amplitude with a delay, feedback, a fixed operator, key scaling and
     // settings the preview ignores.
@@ -638,18 +808,31 @@ fn test_fm_render_matches_the_live_synth() -> TestResult {
         ("feedback", 0.7),
         ("op 6 level", -10.0),
         ("op 4 mode", 1.0),
-        ("op 2 left depth", 24.0),
-        ("op 1 rate scaling", 0.5),
         ("voices", 3.0),
         ("op 1 velocity", 0.2),
     ];
-    let curve = note_curve("fm", &values_of("fm", &settings)?, RATE).ok_or("no curve")?;
+    let drawn = [
+        (
+            "op 2 key level",
+            InstrumentCurve::lines(&[(0.0, -24.0), (60.0, 0.0), (127.0, 0.0)], None),
+        ),
+        (
+            "op 1 key rate",
+            InstrumentCurve::lines(&[(0.0, -1.25), (127.0, 1.4)], None),
+        ),
+        (
+            "pitch envelope",
+            InstrumentCurve::lines(&[(0.0, 2.0), (0.05, 0.0), (0.1, 0.0)], Some(1)),
+        ),
+    ];
+    let curve =
+        note_curve("fm", &values_of("fm", &settings)?, &map(&drawn), RATE).ok_or("no curve")?;
     let note = curve.render();
     let samples = note.samples();
     // Under ten seconds at 48 kHz.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let gate_off = (curve.gate_off() * RATE as f32).round() as usize;
-    let mut rig = Rig::of("fm", &settings)?;
+    let mut rig = Rig::drawn("fm", &settings, &drawn)?;
     let frames = samples.len().div_ceil(BLOCK) * BLOCK;
     let out = rig.render(frames, &[(0, on(69, 127)?), (gate_off, off(69)?)])?;
     assert!(peak(samples) > 0.01);

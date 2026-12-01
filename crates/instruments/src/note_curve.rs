@@ -1,9 +1,12 @@
 //! [`NoteCurve`]: one note an instrument's parameters play, for its display
 //! (`docs/architecture/effect-displays.md` "Synth note display", ADR-0172). An A4 at full velocity
 //! is held and then released; the instrument's own voice code renders it offline, so the picture
-//! matches what is heard. Building a curve only copies the values: [`NoteCurve::render`] runs the
-//! simulation.
+//! matches what is heard. Building a curve only copies the values and curves:
+//! [`NoteCurve::render`] bakes the curves and runs the simulation.
 
+use std::collections::BTreeMap;
+
+use crate::curves::InstrumentCurve;
 use dsp::{Bands, SPECTROGRAM_WINDOW_SECONDS, Stft, window_size};
 
 /// The note a curve plays: A4.
@@ -73,23 +76,26 @@ pub struct NoteCurve {
     /// The parameter values, in declaration order, with those that do not change the note at
     /// their defaults.
     values: Vec<f32>,
+    /// The drawn curves by name, without those that do not change the note.
+    curves: BTreeMap<String, InstrumentCurve>,
     /// The simulated rate, in Hz.
     sample_rate: u32,
     timing: Timing,
 }
 
 impl NoteCurve {
-    /// The curve of `source` at `values`, at `sample_rate` capped at [`NOTE_MAX_RATE`], over the
-    /// timing fitted to `envelopes`.
+    /// The curve of `source` at `values` and `curves`, at `sample_rate` capped at
+    /// [`NOTE_MAX_RATE`], over the timing fitted to `envelopes`.
     pub(crate) fn new(
         source: Source,
-        values: Vec<f32>,
+        (values, curves): (Vec<f32>, BTreeMap<String, InstrumentCurve>),
         sample_rate: u32,
         envelopes: Envelopes,
     ) -> NoteCurve {
         NoteCurve {
             source,
             values,
+            curves,
             sample_rate: sample_rate.clamp(1, NOTE_MAX_RATE),
             timing: envelopes.fit(),
         }
@@ -119,13 +125,13 @@ impl NoteCurve {
         let frames = |seconds: f32| (f64::from(seconds) * rate).round().max(0.0) as usize;
         let samples = match self.source {
             Source::Synth => crate::synth::render_note(
-                &self.values,
+                (&self.values, &self.curves),
                 self.sample_rate,
                 frames(self.timing.gate_off),
                 frames(self.timing.span).max(1),
             ),
             Source::Fm => crate::fm::render_note(
-                &self.values,
+                (&self.values, &self.curves),
                 self.sample_rate,
                 frames(self.timing.gate_off),
                 frames(self.timing.span).max(1),

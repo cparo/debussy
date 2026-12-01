@@ -11,7 +11,8 @@ use crate::error::Error;
 use crate::notation::Notation;
 use crate::range::{self, Excerpt, Range};
 use crate::routing::{
-    Connection, ConnectionId, Endpoint, JoinSpec, Node, NodeId, NodeKind, Position, Side, WireShape,
+    Connection, ConnectionId, Endpoint, InstrumentCurve, JoinSpec, Node, NodeId, NodeKind,
+    Position, Side, WireShape,
 };
 use crate::state::{Clip, CurveLane, State, Track};
 use crate::tempo::Grid;
@@ -389,6 +390,7 @@ impl Session {
                     kind,
                     parameters: BTreeMap::new(),
                     zones: Vec::new(),
+                    curves: Default::default(),
                 },
                 true,
             ),
@@ -433,6 +435,27 @@ impl Session {
     /// sampler.
     pub fn set_zones(&mut self, node: NodeId, zones: Vec<SampleZone>) -> Result<(), Error> {
         self.apply(Edit::SetZones { node, zones })
+    }
+
+    /// Draws instrument `node`'s curve `name`, or with `None` returns it to its default, as one
+    /// step (`docs/architecture/instruments.md` "Curve envelopes"). A drag that redraws a curve
+    /// records one step when it ends.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownNode`], [`Error::WrongNodeKind`] for a node that is not an instrument, or
+    /// [`Error::InvalidInstrumentCurve`] for a curve the instrument does not draw or one outside its rules.
+    pub fn set_instrument_curve(
+        &mut self,
+        node: NodeId,
+        name: &str,
+        curve: Option<InstrumentCurve>,
+    ) -> Result<(), Error> {
+        self.apply(Edit::SetInstrumentCurve {
+            node,
+            name: name.to_owned(),
+            curve,
+        })
     }
 
     /// Sets MIDI track `track`'s key and pitch names, as one step

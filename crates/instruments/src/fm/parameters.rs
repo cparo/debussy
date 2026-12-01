@@ -6,16 +6,12 @@ use modulation::Shape;
 use signal_graph::{Parameter, ParameterInfo, Scale};
 
 use super::algorithms::{ALGORITHMS, OPERATORS};
-use super::operator::{CURVES, Curve, KeyScaling};
+use crate::curves::{AMP_DB, CurveSpec, InstrumentCurve, KEY_LEVEL, KEY_RATE, PITCH};
 use crate::error::Error;
 use crate::synth::{choice, names};
 
 /// The lowest operator or envelope level, in dB: silence.
-pub(crate) const SILENT_DB: f32 = -96.0;
-/// The shortest and longest envelope segment, in seconds.
-const TIME_RANGE: (f32, f32) = (0.001, 40.0);
-/// The range of the pitch envelope's levels, in semitones each way.
-const PITCH_RANGE: f32 = 48.0;
+pub(crate) const SILENT_DB: f32 = AMP_DB.min;
 
 /// The frequency modes, in the order of the `op N mode` parameters' choices.
 const MODES: [(&str, bool); 2] = [("ratio", false), ("fixed", true)];
@@ -110,69 +106,65 @@ fn label(name: &str) -> String {
     })
 }
 
-/// A four-segment envelope's parameters.
-pub(crate) struct EnvelopeParameters {
-    pub times: [Parameter; 4],
-    pub levels: [Parameter; 4],
+/// The curves an FM synth draws, in the order it reads them (`docs/architecture/instruments.md`
+/// "Curve envelopes"): the pitch envelope, each operator's envelope, then each operator's
+/// keyboard level curve and each one's keyboard rate curve. An operator's default envelope runs
+/// from its rest level through the default patch's three levels, holding at the third, and back
+/// to rest, each segment a straight line in dB; the keyboard curves are flat at 0.
+pub(crate) fn curve_specs() -> Vec<CurveSpec> {
+    let mut specs = vec![CurveSpec::envelope(
+        "pitch envelope",
+        "pitch envelope",
+        0,
+        (PITCH, "st"),
+        InstrumentCurve::lines(&[(0.0, 0.0), (0.1, 0.0)], Some(0)),
+    )];
+    for (i, patch) in PATCH.iter().enumerate() {
+        let n = i + 1;
+        let [t1, t2, t3, t4] = patch.times.map(f64::from);
+        let [l1, l2, l3, rest] = patch.levels;
+        let points = [
+            (0.0, rest),
+            (t1, l1),
+            (t1 + t2, l2),
+            (t1 + t2 + t3, l3),
+            (t1 + t2 + t3 + t4, rest),
+        ];
+        specs.push(CurveSpec::envelope(
+            format!("op {n} envelope"),
+            format!("operator {n} envelope"),
+            row(n),
+            (AMP_DB, "dB"),
+            InstrumentCurve::lines(&points, Some(3)),
+        ));
+    }
+    for (name, range) in [
+        ("key level", (KEY_LEVEL, "dB")),
+        ("key rate", (KEY_RATE, "oct")),
+    ] {
+        for n in 1..=OPERATORS {
+            specs.push(CurveSpec::key(
+                format!("op {n} {name}"),
+                format!("operator {n} key scaling"),
+                row(n),
+                range,
+                0.0,
+            ));
+        }
+    }
+    specs
 }
 
-impl EnvelopeParameters {
-    /// The eight parameters `{prefix} time 1`–`4` and `{prefix} level 1`–`4`, in `group` and
-    /// `row`, the levels from `min` to `max` in `unit`.
-    fn new(
-        prefix: &str,
-        group: &str,
-        row: u32,
-        (min, max, unit): (f32, f32, &str),
-        times: [f32; 4],
-        levels: [f32; 4],
-    ) -> Result<Self, Error> {
-        let time = |n: usize| {
-            Parameter::new(
-                ParameterInfo::new(
-                    format!("{prefix} time {}", n + 1),
-                    TIME_RANGE.0,
-                    TIME_RANGE.1,
-                    times[n],
-                )
-                .with_label(format!("Time {}", n + 1))
-                .with_unit("s")
-                .with_scale(Scale::Logarithmic)
-                .with_group(group)
-                .in_row(row),
-            )
-        };
-        let level = |n: usize| {
-            Parameter::new(
-                ParameterInfo::new(format!("{prefix} level {}", n + 1), min, max, levels[n])
-                    .with_label(format!("Level {}", n + 1))
-                    .with_unit(unit)
-                    .with_group(group)
-                    .in_row(row),
-            )
-        };
-        Ok(EnvelopeParameters {
-            times: [time(0)?, time(1)?, time(2)?, time(3)?],
-            levels: [level(0)?, level(1)?, level(2)?, level(3)?],
-        })
-    }
-
-    fn all(&self) -> impl Iterator<Item = &Parameter> {
-        self.times.iter().chain(&self.levels)
-    }
-
-    /// The times, in seconds.
-    pub fn times(&self) -> [f32; 4] {
-        self.times.each_ref().map(Parameter::get)
-    }
-
-    /// The levels.
-    pub fn levels(&self) -> [f32; 4] {
-        self.levels.each_ref().map(Parameter::get)
-    }
+/// The dialog row of operator `n` (from 1).
+fn row(n: usize) -> u32 {
+    // At most 6.
+    #[allow(clippy::cast_possible_truncation)]
+    let row = n as u32;
+    row
 }
 
-/// One operator's parameters: its oscillator, envelope and keyboard scaling.
+/// One operator's parameters: its oscillator, level and sensitivities. Its envelope and
+/// keyboard scaling are curves ([`curve_specs`]).
 pub(crate) struct OperatorParameters {
     pub mode: Parameter,
     pub ratio: Parameter,
@@ -181,20 +173,13 @@ pub(crate) struct OperatorParameters {
     pub level: Parameter,
     pub velocity: Parameter,
     pub amp_mod: Parameter,
-    pub envelope: EnvelopeParameters,
-    pub break_point: Parameter,
-    pub depth: [Parameter; 2],
-    pub curve: [Parameter; 2],
-    pub rate_scaling: Parameter,
 }
 
 impl OperatorParameters {
     /// Operator `n`'s parameters (from 1), drawn in dialog row `n`.
     fn new(n: usize) -> Result<Self, Error> {
         let patch = &PATCH[n - 1];
-        // At most 6.
-        #[allow(clippy::cast_possible_truncation)]
-        let row = n as u32;
+        let row = row(n);
         let group = format!("operator {n}");
         let info = |name: &str, min, max, default| {
             ParameterInfo::new(format!("op {n} {name}"), min, max, default)
@@ -203,22 +188,6 @@ impl OperatorParameters {
                 .in_row(row)
         };
         let mode = info("mode", 0.0, 1.0, 0.0).with_scale(Scale::Choice(names(&MODES)));
-        let scaling_group = format!("operator {n} key scaling");
-        let scaling = |name: &str, min, max, default| {
-            ParameterInfo::new(format!("op {n} {name}"), min, max, default)
-                .with_label(label(name))
-                .with_group(&scaling_group)
-                .in_row(row)
-        };
-        let curve = |side: &str| {
-            Parameter::new(
-                scaling(&format!("{side} curve"), 0.0, 3.0, 0.0)
-                    .with_scale(Scale::Choice(names(&CURVES))),
-            )
-        };
-        let depth = |side: &str| {
-            Parameter::new(scaling(&format!("{side} depth"), 0.0, 48.0, 0.0).with_unit("dB"))
-        };
         Ok(OperatorParameters {
             mode: Parameter::new(mode)?,
             ratio: Parameter::new(
@@ -236,20 +205,6 @@ impl OperatorParameters {
             level: Parameter::new(info("level", SILENT_DB, 0.0, patch.level).with_unit("dB"))?,
             velocity: Parameter::new(info("velocity", 0.0, 1.0, patch.velocity))?,
             amp_mod: Parameter::new(info("amp mod", 0.0, 1.0, 0.0))?,
-            envelope: EnvelopeParameters::new(
-                &format!("op {n}"),
-                &format!("operator {n} envelope"),
-                row,
-                (SILENT_DB, 0.0, "dB"),
-                patch.times,
-                patch.levels,
-            )?,
-            break_point: Parameter::new(
-                scaling("break point", 0.0, 127.0, 60.0).with_scale(Scale::Integer),
-            )?,
-            depth: [depth("left")?, depth("right")?],
-            curve: [curve("left")?, curve("right")?],
-            rate_scaling: Parameter::new(scaling("rate scaling", 0.0, 1.0, 0.0))?,
         })
     }
 
@@ -264,30 +219,11 @@ impl OperatorParameters {
             &self.amp_mod,
         ]
         .into_iter()
-        .chain(self.envelope.all())
-        .chain([
-            &self.break_point,
-            &self.depth[0],
-            &self.depth[1],
-            &self.curve[0],
-            &self.curve[1],
-            &self.rate_scaling,
-        ])
     }
 
     /// Whether the operator is at a fixed frequency.
     pub fn is_fixed(&self) -> bool {
         MODES[choice(self.mode.get(), MODES.len())].1
-    }
-
-    /// The keyboard level scaling as set.
-    pub fn key_scaling(&self) -> KeyScaling {
-        let curve = |p: &Parameter| -> Curve { CURVES[choice(p.get(), CURVES.len())].1 };
-        KeyScaling {
-            break_point: self.break_point.get(),
-            depth: [self.depth[0].get(), self.depth[1].get()],
-            curve: [curve(&self.curve[0]), curve(&self.curve[1])],
-        }
     }
 }
 
@@ -297,7 +233,6 @@ pub(crate) struct Parameters {
     pub feedback: Parameter,
     pub osc_key_sync: Parameter,
     pub transpose: Parameter,
-    pub pitch_envelope: EnvelopeParameters,
     pub lfo_rate: Parameter,
     pub lfo_delay: Parameter,
     pub lfo_shape: Parameter,
@@ -342,14 +277,6 @@ impl Parameters {
                     .with_unit("st")
                     .with_scale(Scale::Integer),
             )?,
-            pitch_envelope: EnvelopeParameters::new(
-                "pitch",
-                "pitch envelope",
-                0,
-                (-PITCH_RANGE, PITCH_RANGE, "st"),
-                [0.01, 0.1, 0.1, 0.1],
-                [0.0; 4],
-            )?,
             lfo_rate: Parameter::new(
                 lfo("lfo rate", 0.01, 50.0, 5.0)
                     .with_unit("Hz")
@@ -393,7 +320,6 @@ impl Parameters {
             self.osc_key_sync.clone(),
             self.transpose.clone(),
         ];
-        all.extend(self.pitch_envelope.all().cloned());
         all.extend([
             self.lfo_rate.clone(),
             self.lfo_delay.clone(),
@@ -450,7 +376,7 @@ mod tests {
                 info.name
             );
         }
-        assert_eq!(infos.len(), 22 + 6 * 21);
+        assert_eq!(infos.len(), 14 + 6 * 7);
         Ok(())
     }
 
@@ -474,14 +400,6 @@ mod tests {
             p.operators[2].amp_mod.info().label.as_deref(),
             Some("Amp mod")
         );
-        assert_eq!(
-            p.operators[5].envelope.levels[3].info().label.as_deref(),
-            Some("Level 4")
-        );
-        assert_eq!(
-            p.pitch_envelope.times[0].info().label.as_deref(),
-            Some("Time 1")
-        );
         assert!(p.all().iter().all(|q| q.info().row_caption.is_none()));
         Ok(())
     }
@@ -500,5 +418,25 @@ mod tests {
         }
         assert_eq!(p.algorithm_index(), 4);
         Ok(())
+    }
+
+    #[test]
+    fn test_curve_specs_are_valid_named_once_and_in_their_rows() {
+        let specs = curve_specs();
+        assert_eq!(specs.len(), 1 + 3 * OPERATORS);
+        for (n, spec) in specs.iter().enumerate() {
+            assert!(
+                specs[..n].iter().all(|s| s.name != spec.name),
+                "{}",
+                spec.name
+            );
+            assert_eq!(spec.check(&spec.default), Ok(()), "{}", spec.name);
+        }
+        assert_eq!(specs[0].row, 0);
+        assert_eq!(specs[6].name, "op 6 envelope");
+        assert_eq!(specs[6].row, 6);
+        assert_eq!(specs[7].name, "op 1 key level");
+        assert_eq!(specs[18].name, "op 6 key rate");
+        assert_eq!(specs[18].group, "operator 6 key scaling");
     }
 }

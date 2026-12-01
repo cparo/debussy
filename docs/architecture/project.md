@@ -237,7 +237,7 @@ with no names. Version 10 requires the key's `letter` and `accidental`; a versio
 pitch class `root` (0–11) migrates to the spelling of its key signature, flats in F, Bb, Eb, Ab,
 Db and Gb major and D, G, C, F, Bb and Eb minor, sharps otherwise ([ADR-0153](../adrs/0153-midi-tracks-carry-a-key-and-pitch-names-lanes.md)). Since version 11 an instrument node may carry `zones`, each `file` (a mono or stereo source, as for a clip), `low`, `high`, `root`, `mode` (`one_shot` or `gated`) and an optional `choke` (1–16), omitted when empty; version 10 files migrate unchanged ([ADR-0154](../adrs/0154-sampler-zones-are-saved-on-the-instrument-node-and.md)).
 Since version 12 a zone may carry a `tune` (−24 to 24 semitones), omitted when 0; version 11
-files migrate unchanged ([ADR-0158](../adrs/0158-each-sampler-zone-has-its-own-semitone-tune-saved.md)). Times are
+files migrate unchanged ([ADR-0158](../adrs/0158-each-sampler-zone-has-its-own-semitone-tune-saved.md)). Since version 14 an instrument node may carry `curves`, by name, each `anchors` (`x`, `value`, `in_handle` and `out_handle` as `dx`, `dy`) and an optional `sustain` index, omitted when empty; version 13 files lose the synths' envelope and key-scaling parameters, the curve ports assigned to them and the wires into those ports ([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)). Numbers are parsed back exactly as written. Times are
 frames at the project rate, gains dB, and kinds are tagged with a snake-case `kind` field ([ADR-0049](../adrs/0049-saved-projects-use-their-own-format-types-crash.md)).
 
 ## Saving

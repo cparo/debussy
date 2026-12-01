@@ -82,6 +82,7 @@ fn test_set_zones_refuses_bad_zones_and_other_kinds() -> TestResult {
         kind: "from-the-future".to_owned(),
         parameters: BTreeMap::new(),
         zones: vec![zone("a.wav", 30)],
+        curves: Default::default(),
     });
     assert!(matches!(unknown, Err(Error::InvalidZone(_))));
     Ok(())

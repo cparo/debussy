@@ -1462,6 +1462,7 @@ mod tests {
             kind: "from-the-future".to_owned(),
             parameters: std::collections::BTreeMap::new(),
             zones: Vec::new(),
+            curves: Default::default(),
         })?;
         let bus = session.add_node(NodeKind::Bus(Layout::Stereo))?;
         let pin = |endpoint, output, port| Pin {
@@ -1749,6 +1750,7 @@ mod tests {
             kind: "synth".to_owned(),
             parameters: BTreeMap::new(),
             zones: Vec::new(),
+            curves: Default::default(),
         };
         assert_eq!(board_label(&synth), "Subtractive\nSynth");
         assert_eq!(board_label(&NodeKind::Bus(Layout::Stereo)), "Bus");

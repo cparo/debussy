@@ -113,6 +113,10 @@ pub enum Error {
     /// (`docs/architecture/instruments.md` "Sampler").
     #[error("not a valid sampler zone: {0}")]
     InvalidZone(&'static str),
+    /// An instrument curve the instrument does not draw, or one outside its rules
+    /// (`docs/architecture/instruments.md` "Curve envelopes").
+    #[error("not a valid instrument curve: {0}")]
+    InvalidInstrumentCurve(instruments::CurveCheckError),
     /// A tempo or meter outside the limits (`project_model::tempo`).
     #[error("the tempo or meter is out of range")]
     InvalidTempo,

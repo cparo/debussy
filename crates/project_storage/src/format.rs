@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The format version this build writes. Older versions are migrated on load (`migrate`).
-pub const FORMAT_VERSION: u32 = 13;
+pub const FORMAT_VERSION: u32 = 14;
 
 /// A whole project file: `project.json`, or a named version with `name` and `saved_at` set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -236,6 +236,38 @@ pub(crate) struct SavedZone {
     pub tune: i8,
 }
 
+/// Since version 14: an instrument's drawn curve (`docs/architecture/instruments.md` "Curve
+/// envelopes").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedInstrumentCurve {
+    /// Anchors in x order.
+    pub anchors: Vec<SavedAnchor>,
+    /// An envelope's sustain anchor, by index; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustain: Option<usize>,
+}
+
+/// Since version 14: an anchor of an instrument curve, with its handles as offsets from it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedAnchor {
+    /// Seconds on an envelope, a note number on a keyboard curve.
+    pub x: f64,
+    /// In the curve's unit.
+    pub value: f32,
+    pub in_handle: SavedAnchorHandle,
+    pub out_handle: SavedAnchorHandle,
+}
+
+/// Since version 14: an instrument curve handle's offset from its anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedAnchorHandle {
+    pub dx: f64,
+    pub dy: f32,
+}
+
 /// Whether a zone's tune is 0, which is left out of the file.
 fn is_zero(tune: &i8) -> bool {
     *tune == 0
@@ -291,6 +323,10 @@ pub(crate) enum SavedNodeKind {
         /// Since version 11: a sampler's zones, first match first; absent when there are none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         zones: Vec<SavedZone>,
+        /// Since version 14: the drawn envelopes and keyboard curves by name; absent when every
+        /// curve is its default.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        curves: BTreeMap<String, SavedInstrumentCurve>,
     },
     Mixer {
         channels: usize,

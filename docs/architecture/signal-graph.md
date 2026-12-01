@@ -149,7 +149,9 @@ Every instrument has event input 0 and stereo audio output 0, and parameters dec
 effect's are. An instrument kind id this build does not know is kept and plays as silence through a
 stand-in with the same ports ([ADR-0147](../adrs/0147-instruments-are-their-own-node-kind.md)).
 A sampler instrument also carries its zones, the key map of audio files it plays
-([ADR-0154](../adrs/0154-sampler-zones-are-saved-on-the-instrument-node-and.md)). The built-in instruments are described in `docs/architecture/instruments.md`.
+([ADR-0154](../adrs/0154-sampler-zones-are-saved-on-the-instrument-node-and.md)); a synthesizer carries the
+curves it draws, handed to the running node as its data (see "Node data";
+[ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)). The built-in instruments are described in `docs/architecture/instruments.md`.
 
 Notes for an external port reach the graph's edge at a MIDI output node, an event sink with one
 event input; the engine sends what reaches it to its endpoint (`docs/architecture/engine.md`

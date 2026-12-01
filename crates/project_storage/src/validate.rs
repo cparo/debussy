@@ -8,17 +8,18 @@ use audio_buffers::Layout;
 use modulation::{Curve, Handle, Point};
 use project_model::{
     Accidental, AudioFile, Clip, ClipId, Connection, ConnectionId, Control, CurveId, CurveLane,
-    Edit, Endpoint, Key, Letter, MAX_BOARD_COORDINATE, MAX_PORT_BYTES, MAX_WIRE_POINTS, Mode, Node,
-    NodeId, NodeKind, Notation, Note, Position, SampleZone, Sequence, Side, Source, State, Tempo,
-    Track, TrackId, TrackKind, WireHandle, WirePoint, WireShape, ZoneMode,
+    Edit, Endpoint, InstrumentCurve, Key, Letter, MAX_BOARD_COORDINATE, MAX_PORT_BYTES,
+    MAX_WIRE_POINTS, Mode, Node, NodeId, NodeKind, Notation, Note, Position, SampleZone, Sequence,
+    Side, Source, State, Tempo, Track, TrackId, TrackKind, WireHandle, WirePoint, WireShape,
+    ZoneMode,
 };
 
 use crate::format::{
-    FORMAT_VERSION, SavedAccidental, SavedClip, SavedConnection, SavedCurve, SavedEndpoint,
-    SavedFile, SavedHandle, SavedKey, SavedLayout, SavedLetter, SavedName, SavedNode,
-    SavedNodeKind, SavedPoint, SavedPosition, SavedProject, SavedSample, SavedSequence, SavedSide,
-    SavedSource, SavedTempo, SavedTrack, SavedTrackKind, SavedWireHandle, SavedWirePoint,
-    SavedZone, SavedZoneMode,
+    FORMAT_VERSION, SavedAccidental, SavedAnchor, SavedAnchorHandle, SavedClip, SavedConnection,
+    SavedCurve, SavedEndpoint, SavedFile, SavedHandle, SavedInstrumentCurve, SavedKey, SavedLayout,
+    SavedLetter, SavedName, SavedNode, SavedNodeKind, SavedPoint, SavedPosition, SavedProject,
+    SavedSample, SavedSequence, SavedSide, SavedSource, SavedTempo, SavedTrack, SavedTrackKind,
+    SavedWireHandle, SavedWirePoint, SavedZone, SavedZoneMode,
 };
 
 fn side_to_saved(side: Option<Side>) -> Option<SavedSide> {
@@ -477,10 +478,15 @@ fn kind_to_saved(kind: &NodeKind) -> SavedNodeKind {
             kind,
             parameters,
             zones,
+            curves,
         } => SavedNodeKind::Instrument {
             instrument: kind.clone(),
             parameters: parameters.clone(),
             zones: zones.iter().filter_map(zone_to_saved).collect(),
+            curves: curves
+                .iter()
+                .map(|(name, curve)| (name.clone(), instrument_curve_to_saved(curve)))
+                .collect(),
         },
         NodeKind::Mixer {
             channels,
@@ -591,6 +597,40 @@ fn zone_to_saved(zone: &SampleZone) -> Option<SavedZone> {
     })
 }
 
+fn instrument_curve_to_saved(curve: &InstrumentCurve) -> SavedInstrumentCurve {
+    let handle = |h: modulation::AnchorHandle| SavedAnchorHandle { dx: h.dx, dy: h.dy };
+    SavedInstrumentCurve {
+        anchors: curve
+            .anchors
+            .iter()
+            .map(|a| SavedAnchor {
+                x: a.x,
+                value: a.value,
+                in_handle: handle(a.in_handle),
+                out_handle: handle(a.out_handle),
+            })
+            .collect(),
+        sustain: curve.sustain,
+    }
+}
+
+/// An instrument curve from the file; its limits are checked with the rest of the instrument by
+/// `project_model::check_curves`.
+fn instrument_curve_from_saved(curve: SavedInstrumentCurve) -> InstrumentCurve {
+    let handle = |h: SavedAnchorHandle| modulation::AnchorHandle::new(h.dx, h.dy);
+    InstrumentCurve::new(
+        curve
+            .anchors
+            .into_iter()
+            .map(|a| {
+                modulation::Anchor::new(a.x, a.value)
+                    .with_handles(handle(a.in_handle), handle(a.out_handle))
+            })
+            .collect(),
+        curve.sustain,
+    )
+}
+
 /// A zone from the file, its file names checked; its keys and choke group are checked with the
 /// rest of the instrument by `project_model::check_zones`.
 fn zone_from_saved(zone: SavedZone) -> Result<SampleZone, String> {
@@ -642,6 +682,7 @@ fn kind_from_saved(kind: SavedNodeKind) -> Result<NodeKind, String> {
             instrument,
             parameters,
             zones,
+            curves,
         } => {
             check_name(&instrument, "an instrument id")?;
             let zones = zones
@@ -649,10 +690,19 @@ fn kind_from_saved(kind: SavedNodeKind) -> Result<NodeKind, String> {
                 .map(zone_from_saved)
                 .collect::<Result<Vec<_>, _>>()?;
             project_model::check_zones(&instrument, &zones).map_err(|e| e.to_string())?;
+            let curves = curves
+                .into_iter()
+                .map(|(name, curve)| {
+                    check_name(&name, "a curve name")?;
+                    Ok((name, instrument_curve_from_saved(curve)))
+                })
+                .collect::<Result<BTreeMap<_, _>, String>>()?;
+            project_model::check_curves(&instrument, &curves).map_err(|e| e.to_string())?;
             NodeKind::Instrument {
                 kind: instrument,
                 parameters: parameters_from_saved(parameters)?,
                 zones,
+                curves,
             }
         }
         SavedNodeKind::Mixer {

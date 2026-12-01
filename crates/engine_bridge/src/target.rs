@@ -9,8 +9,8 @@ use audio_buffers::Layout;
 use instruments::Playback;
 use modulation::Curve;
 use project_model::{
-    ConnectionId, CurveId, Endpoint, NodeId, NodeKind, SampleZone, Side, Source, State, Tempo,
-    TrackId, ZoneMode,
+    ConnectionId, CurveId, Endpoint, InstrumentCurve, NodeId, NodeKind, SampleZone, Side, Source,
+    State, Tempo, TrackId, ZoneMode,
 };
 
 use crate::sample_loader::Samples;
@@ -135,6 +135,9 @@ pub(crate) struct NodeTarget {
     pub seconds: Option<f64>,
     /// A curve's points.
     pub curve: Option<Arc<Curve>>,
+    /// An instrument's drawn curves, by name; baked and handed to the running node when they
+    /// change, without replacing it (`docs/architecture/instruments.md` "Curve envelopes").
+    pub instrument_curves: BTreeMap<String, InstrumentCurve>,
 }
 
 /// One control wire as the state wants it: a curve driving a parameter.
@@ -246,6 +249,7 @@ impl Target {
                 parameters: BTreeMap::new(),
                 seconds: None,
                 curve: None,
+                instrument_curves: BTreeMap::new(),
             },
         );
         for track in &state.tracks {
@@ -259,11 +263,13 @@ impl Target {
                     parameters: BTreeMap::new(),
                     seconds: None,
                     curve: None,
+                    instrument_curves: BTreeMap::new(),
                 },
             );
         }
         for node in &state.nodes {
             let key = Key::Node(node.id);
+            let mut instrument_curves = BTreeMap::new();
             let (shape, parameters, seconds) = match &node.kind {
                 NodeKind::Effect { kind, parameters } => {
                     let shape = if audio_effects::effect(kind).is_some() {
@@ -288,7 +294,9 @@ impl Target {
                     kind,
                     parameters,
                     zones,
+                    curves,
                 } => {
+                    instrument_curves.clone_from(curves);
                     let shape = match instruments::instrument(kind) {
                         Some(_) => Shape::Instrument(
                             kind.clone(),
@@ -318,6 +326,7 @@ impl Target {
                     parameters,
                     seconds,
                     curve: None,
+                    instrument_curves,
                 },
             );
         }
@@ -329,6 +338,7 @@ impl Target {
                     parameters: BTreeMap::new(),
                     seconds: None,
                     curve: Some(Arc::new(lane.curve.clone())),
+                    instrument_curves: BTreeMap::new(),
                 },
             );
         }

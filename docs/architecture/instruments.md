@@ -17,7 +17,7 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
   band-limited by `dsp::MinBlep`), each at the note plus its octave and detune and scaled by its
   level, are summed (`pulse width` is disabled unless the wave is pulse;
   [ADR-0173](../adrs/0173-a-control-can-be-disabled-by-any-stepped-parameter.md)); a 5 Hz one-pole high-pass removes their DC; a low-pass of the chosen order
-  filters them (see **Filter order**); the amplitude envelope (`modulation::Adsr`) scales the result.
+  filters them (see **Filter order**); the amplitude envelope's gain scales the result.
   The voice's noise chain (see **Noise**) is added to that, before `gain`.
 - **Noise.** Per voice, white, pink or brown noise (`dsp::Noise`, `dsp::Pink`, `dsp::Brown`, each
   ×2) through a bell (`dsp::SvfCoefficients::bell`), scaled by the noise amp envelope,
@@ -43,9 +43,11 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
   disabled at 6 dB. The order is stopped-only; a new order takes effect at the next block with
   every voice's filter stages reset to zero, with no crossfade
   ([ADR-0168](../adrs/0168-the-synth-s-low-pass-has-a-stopped-only-order-of-6.md)).
-- **Envelopes.** Exponential one-pole segments; each gate-on attacks from the current level. The
-  amplitude envelope peaks at `1 − amp velocity · (1 − velocity)`, the noise amp envelope at
-  `1 − noise amp velocity · (1 − velocity)`; the filter envelopes at 1.
+- **Envelopes.** Drawn curves (see "Curve envelopes"): `amp envelope` and `noise amp envelope`
+  in dB, silent at −96 dB, their gains scaled by `1 − amp velocity · (1 − velocity)` and
+  `1 − noise amp velocity · (1 − velocity)`; `filter envelope` and `noise filter envelope` from 0
+  to 1. The pool's own amplitude envelope only gates the voice (attack 1 ms, sustain 1, release
+  3 ms).
 - **LFO.** One `modulation::Lfo` shared by all voices, its phase reset by `reset`. At full
   `lfo depth` it moves pitch ±2 semitones, cutoff ±4 octaves, or amplitude down to 0 at the
   bottom of its cycle (`1 − depth · (1 − lfo) / 2`). A second LFO, the noise LFO, reset with it,
@@ -53,9 +55,10 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
 - **Notes.** A note-on with velocity 0 is a note-off. A note-on takes, in order: the voice already
   playing that note, retriggered; a free voice; the quietest released voice; the voice whose
   note started first. Taking a sounding voice steals it: it fades out over 3 ms, then the new note
-  starts from silence. A voice is free once its amp envelope is idle, its noise chain no longer
-  sounds and no note waits for it; it is released while its amp envelope releases, or has ended
-  while its noise still sounds, and its loudness is the louder of the two amp envelopes. A
+  starts from silence. A voice is free once its gate has closed, neither amp envelope still sounds
+  (running, or resting above −96 dB) since its note started, and no note waits for it; it is
+  released while its gate releases, or has closed while it still sounds, and its loudness is the
+  louder of the two amp envelopes' gains. A
   note-off releases its voice, unless the sustain pedal (controller 64,
   down at 64 and above) is down, in which case the voice releases when the pedal lifts. Other
   messages are ignored.
@@ -68,11 +71,11 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
   |---|---|
   | oscillator 1, 2 | wave, octave (±3), detune (±100 cents), pulse width (5–95%), level (0–1) |
   | filter | filter order (1–4 poles, shown as 6–24 dB/octave), cutoff (20 Hz–20 kHz), resonance (Q 0.5–12), envelope amount (±5 oct), velocity amount (0–4 oct) |
-  | filter envelope, amp envelope | attack, decay, release (1 ms–10 s), sustain (0–1); amp velocity (0–1) |
+  | amp envelope | amp velocity (0–1) |
   | lfo | rate (0.01–20 Hz), shape, destination (pitch, cutoff, amplitude), depth (0–1) |
   | noise | noise type (white, pink, brown), noise level (0–1, default 0) |
   | noise filter | octave (±4 oct), gain (±24 dB), Q (0.5–12), envelope amount (±5 oct) |
-  | noise filter envelope, noise amp envelope | as the envelopes above; noise amp velocity (0–1) |
+  | noise amp envelope | noise amp velocity (0–1) |
   | noise lfo | as the lfo, destination bell frequency, bell gain or amplitude |
   | (none) | bend range (0–24 st), voices (1–16), gain (−48 to +12 dB) |
 - **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
@@ -96,7 +99,8 @@ one original default patch and no factory patches.
 - **Voices.** The Synthesizer's pool, notes, stealing, sustain pedal and pitch bend, with 16
   voices and the same `voices`, `bend range` and `gain` parameters. The pool's amplitude envelope
   only gates the voice (attack 1 ms, sustain 1, release 3 ms) and does not scale the sound. A
-  voice is sounding while any carrier's envelope is running or rests above −96 dB; its loudness
+  voice is sounding while any carrier's envelope is running or rests above −96 dB since its note
+  started; its loudness
   is the loudest carrier envelope's.
 - **Operators.** Six sine operators per voice, each an f64 phase accumulator read as
   `amplitude · sin(2π · (phase + modulation))`. An operator's modulation, in cycles, is 2 times
@@ -113,41 +117,30 @@ one original default patch and no factory patches.
   detune, whatever the key, bend, pitch envelope or LFO. `op N ratio` is enabled only in ratio
   mode and `op N fixed` only in fixed mode.
 - **Amplitude.** In dB: the operator's envelope plus `op N level` plus its keyboard level
-  offset, capped at 0 dB and silent at −96 dB or below; as a gain, times
+  curve's value, capped at 0 dB and silent at −96 dB or below; as a gain, times
   `1 − op N velocity · (1 − velocity)` and `1 − op N amp mod · tremolo`.
-- **Envelopes.** Each operator has a `modulation::RateLevel` envelope in dB, and the voice one in
-  semitones for pitch. A gate-on runs from the current level to level 1 over time 1, to level 2
-  over time 2, to level 3 over time 3, and holds; a gate-off runs to level 4 over time 4. Each
-  segment is a straight line in the envelope's unit and takes its time, divided by the keyboard
-  rate scale, whatever distance it covers. A segment that has started keeps its course when the
-  times or levels change; a held envelope slews to a new level 3 at 9600 units per second. An
-  envelope at rest moves to its level 4 as set. With `osc key sync` on, a note restarts the
-  operators' phases and clears the feedback.
-- **Keyboard scaling.** The level offset is the curve on the key's side of `op N break point`:
-  `−lin` and `+lin` are `∓depth · x`, `−exp` and `+exp` are
-  `∓depth · (2^(4x) − 1) / 15`, where `x` is the distance in semitones over 48, at most 1. The
-  rate scale is `2^(op N rate scaling · (key − 60) / 24)`. Both are set when a note starts and at
-  every block.
+- **Envelopes.** Each operator has a drawn envelope in dB, `op N envelope`, and the voice a
+  drawn `pitch envelope` in semitones (see "Curve envelopes"). With `osc key sync` on, a note
+  restarts the operators' phases and clears the feedback.
+- **Keyboard scaling.** Per operator, `op N key level` adds its value at the key, in dB, to the
+  operator's level, and `op N key rate` plays its envelope `2^value` times as fast; both are read
+  when a note starts and at every block.
 - **LFO.** One `modulation::Lfo` shared by all voices, its phase reset by `reset` and, with
   `lfo key sync` on, by every note-on. Per voice, its depth is 0 for the first half of `lfo delay`
   after the note-on and rises linearly to full at the delay. It moves pitch by
   `lfo · lfo pitch depth · pitch mod sensitivity · 12` semitones, and sets
   `tremolo = lfo amp depth · (1 − lfo) / 2`.
 - **Parameters.** Read once per block; continuous ones are ramped (`op N ratio` in log2,
-  `op N fixed` in log2 Hz). The choices (`algorithm`, `op N mode`, `op N left curve`,
-  `op N right curve`, `lfo shape`), toggles (`osc key sync`, `lfo key sync`) and whole numbers
-  (`transpose`, `op N break point`, `voices`) are stepped and take effect at the next block; every
-  other parameter is automatable. Envelope times, levels, keyboard scaling depths and
-  `lfo delay` are read per block, unramped.
+  `op N fixed` in log2 Hz). The choices (`algorithm`, `op N mode`, `lfo shape`), toggles
+  (`osc key sync`, `lfo key sync`) and whole numbers (`transpose`, `voices`) are stepped and take
+  effect at the next block; every other parameter is automatable. `lfo delay` is read per block,
+  unramped.
 
   | Group | Parameters |
   |---|---|
   | algorithm | algorithm (1–32), feedback (0–1), osc key sync, transpose (±24 st) |
-  | pitch envelope | pitch time 1–4 (1 ms–40 s), pitch level 1–4 (±48 st) |
   | lfo | lfo rate (0.01–50 Hz), lfo delay (0–5 s), lfo shape (triangle, saw down, saw up, square, sine, sample and hold), lfo key sync, lfo pitch depth, lfo amp depth, pitch mod sensitivity (0–1) |
   | operator N (1–6) | op N mode (ratio, fixed), op N ratio (0.5–32), op N fixed (1 Hz–10 kHz), op N detune (±50 cents), op N level (−96 to 0 dB), op N velocity, op N amp mod (0–1) |
-  | operator N envelope | op N time 1–4 (1 ms–40 s), op N level 1–4 (−96 to 0 dB) |
-  | operator N key scaling | op N break point (note 0–127), op N left depth, op N right depth (0–48 dB), op N left curve, op N right curve, op N rate scaling (0–1) |
   | (none) | bend range (0–24 st), voices (1–16), gain (−48 to +12 dB) |
 - **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
   LFO returns to phase 0.
@@ -164,8 +157,21 @@ The Subtractive Synth's and FM Synth's envelopes, and the FM Synth's keyboard sc
 the user draws, saved on the instrument node; the Sampler keeps its ADSR.
 
 - **Curves.** Drawn, sustained, glided and baked as `docs/architecture/modulation.md`
-  "Instrument curves" sets out. Units: amp dB (−96 to 0), pitch semitones (±48), filter and
-  noise-filter amount (0–1), key level dB (±48), key rate log2 time factor (±3).
+  "Instrument curves" sets out. Each kind declares its curves in its registry entry
+  (`instruments::curve_specs`): name, envelope or keyboard curve, range, unit, dialog group and
+  default. Units: amp dB (−96 to 0), pitch semitones (±48), filter and noise-filter amount (0–1),
+  key level dB (±48), key rate log2 time factor (±3, `oct`).
+- **Names.** Subtractive Synth: `filter envelope`, `amp envelope`, `noise filter envelope`,
+  `noise amp envelope`. FM Synth: `pitch envelope`, `op N envelope`, `op N key level` and
+  `op N key rate` for N from 1 to 6. A curve a kind does not declare, or one outside its rules,
+  is refused; a node of an unknown kind keeps up to 64 curves within the limits of 64 finite
+  anchors and a sustain index among them.
+- **Defaults.** The Subtractive Synth's amp envelopes rise from −96 dB to 0 dB over 5 ms on a
+  curve that rises fast and eases in, fall to −1.94 dB over 0.2 s, hold, and fall to −96 dB
+  over 0.25 s; its filter envelopes rise to 1 over 5 ms, ease down to 0.3 over 0.3 s, hold,
+  and ease down to 0 over 0.3 s. Each FM operator's envelope runs in straight lines from its
+  rest level through the default patch's three levels, holding at the third, and back to rest;
+  the pitch envelope holds at 0; the keyboard curves are flat at 0.
 - **Key scaling.** Per FM operator, a level curve (dB added to its level) and a rate curve (its
   envelope runs 2^value times as fast), read at note start and every block; fractional notes
   interpolate.

@@ -2,10 +2,12 @@
 //! "Subtractive Synth", ADR-0148).
 //!
 //! Each voice sums two MinBLEP oscillators, removes their DC, and runs them through a low-pass of
-//! 6 to 24 dB per octave (ADR-0168) and an amplitude envelope; a second envelope, velocity and the shared
-//! LFO move the cutoff. Beside them a noise chain (white, pink or brown noise through a bell that
+//! 6 to 24 dB per octave (ADR-0168) and a drawn amplitude envelope (ADR-0182); a drawn filter
+//! envelope, velocity and the shared LFO move the cutoff. Beside them a noise chain (white, pink or brown noise through a bell that
 //! tracks the note, with envelopes and an LFO of its own; ADR-0174) is summed in. Voices are
 //! summed to mono and written to both output channels.
+
+use std::sync::Arc;
 
 use audio_buffers::Layout;
 use dsp::{
@@ -13,11 +15,12 @@ use dsp::{
     note_to_hz,
 };
 use midi::Kind;
-use modulation::{Adsr, Lfo, Shape};
-use signal_graph::{Inputs, Node, Outputs, Parameter, ParameterInfo, Port, Ramp, Scale};
+use modulation::{CurvePlayer, Lfo, Shape};
+use signal_graph::{Inputs, Node, NodeData, Outputs, Parameter, ParameterInfo, Port, Ramp, Scale};
 
+use crate::curves::{AMOUNT, AMP_DB, BakedCurves, CurveSpec, amount_adsr, amp_adsr};
 use crate::error::Error;
-use crate::voices::{EnvelopeParameters, Pool, SUSTAIN_PEDAL, Sound, Voice};
+use crate::voices::{GATE, Pool, SUSTAIN_PEDAL, Sound, Voice, peak};
 
 mod noise;
 mod note;
@@ -45,6 +48,70 @@ const LFO_CUTOFF_OCTAVES: f32 = 4.0;
 const BEND_CENTRE: f32 = 8192.0;
 /// The LFO's random seed, fixed so a render repeats.
 const LFO_SEED: u64 = 0x5EED_5717;
+
+/// The synth's envelopes in the order [`curve_specs`] declares them, as indices into
+/// [`BakedCurves`]'s envelopes.
+const FILTER_ENV: usize = 0;
+const AMP_ENV: usize = 1;
+pub(super) const NOISE_FILTER_ENV: usize = 2;
+pub(super) const NOISE_AMP_ENV: usize = 3;
+/// How many envelopes the synth has; it has no key curves.
+const ENVELOPES: usize = 4;
+
+/// The curves a synth draws, in the order it reads them (`docs/architecture/instruments.md`
+/// "Curve envelopes"): its filter and amplitude envelopes, then the noise chain's. The defaults
+/// follow the envelopes the synth had before they were drawn.
+pub(crate) fn curve_specs() -> Vec<CurveSpec> {
+    let amp = (AMP_DB, "dB");
+    let amount = (AMOUNT, "");
+    // 0.8 of full amplitude, in dB.
+    let sustain = -1.94;
+    vec![
+        CurveSpec::envelope(
+            "filter envelope",
+            "filter envelope",
+            0,
+            amount,
+            amount_adsr(0.005, 0.3, 0.3, 0.3),
+        ),
+        CurveSpec::envelope(
+            "amp envelope",
+            "amp envelope",
+            0,
+            amp,
+            amp_adsr(0.005, 0.2, sustain, 0.25),
+        ),
+        CurveSpec::envelope(
+            "noise filter envelope",
+            "noise filter envelope",
+            noise::ROW,
+            amount,
+            amount_adsr(0.005, 0.3, 0.3, 0.3),
+        ),
+        CurveSpec::envelope(
+            "noise amp envelope",
+            "noise amp envelope",
+            noise::ROW,
+            amp,
+            amp_adsr(0.005, 0.2, sustain, 0.25),
+        ),
+    ]
+}
+
+/// The gain of an amplitude envelope at `db`, peaking at `peak`: silent at the bottom of its
+/// range.
+pub(super) fn amp_gain(db: f32, peak: f32) -> f32 {
+    if db <= AMP_DB.min {
+        0.0
+    } else {
+        db_to_gain(db) * peak
+    }
+}
+
+/// Whether an amplitude envelope still sounds: running, or at rest above silence.
+pub(super) fn amp_sounds(player: &CurvePlayer) -> bool {
+    !player.is_idle() || player.level() > AMP_DB.min
+}
 
 /// The oscillator waveforms, in the order of the `wave` parameters' choices.
 const WAVES: [(&str, Wave); 3] = [
@@ -167,8 +234,6 @@ struct Parameters {
     resonance: Parameter,
     filter_amount: Parameter,
     filter_velocity: Parameter,
-    filter_env: EnvelopeParameters,
-    amp_env: EnvelopeParameters,
     amp_velocity: Parameter,
     lfo_rate: Parameter,
     lfo_shape: Parameter,
@@ -217,12 +282,6 @@ impl Parameters {
             filter_velocity: Parameter::new(
                 filter("velocity amount", 0.0, 4.0, 0.0).with_unit("oct"),
             )?,
-            filter_env: EnvelopeParameters::new(
-                "filter",
-                "filter envelope",
-                [0.005, 0.3, 0.3, 0.3],
-            )?,
-            amp_env: EnvelopeParameters::new("amp", "amp envelope", [0.005, 0.2, 0.8, 0.25])?,
             amp_velocity: Parameter::new(
                 ParameterInfo::new("amp velocity", 0.0, 1.0, 0.7).with_group("amp envelope"),
             )?,
@@ -264,8 +323,6 @@ impl Parameters {
             self.filter_amount.clone(),
             self.filter_velocity.clone(),
         ]);
-        all.extend(self.filter_env.all().into_iter().cloned());
-        all.extend(self.amp_env.all().into_iter().cloned());
         all.extend([
             self.amp_velocity.clone(),
             self.lfo_rate.clone(),
@@ -546,14 +603,18 @@ impl Block {
     }
 }
 
-/// Sets `voice`'s envelopes and waves from the parameters, at `sample_rate`, with the noise
-/// chain on or off as `noise_on` says.
+/// Sets `voice`'s gate, envelope rates and waves from the parameters, at `sample_rate`, with
+/// the noise chain on or off as `noise_on` says.
 fn configure(voice: &mut Voice<Tone>, p: &Parameters, sample_rate: f32, noise_on: bool) {
-    p.amp_env.apply(&mut voice.amp, sample_rate);
-    p.filter_env.apply(&mut voice.sound.filter_env, sample_rate);
-    let noise = &mut voice.sound.noise;
-    p.noise.filter_env.apply(&mut noise.filter_env, sample_rate);
-    p.noise.amp_env.apply(&mut noise.amp, sample_rate);
+    voice
+        .amp
+        .set(GATE[0], GATE[1], GATE[2], GATE[3], sample_rate);
+    let tone = &mut voice.sound;
+    tone.amp.set_sample_rate(sample_rate);
+    tone.filter_env.set_sample_rate(sample_rate);
+    let noise = &mut tone.noise;
+    noise.filter_env.set_sample_rate(sample_rate);
+    noise.amp.set_sample_rate(sample_rate);
     noise.on = noise_on;
     for (i, osc) in voice.sound.osc.iter_mut().enumerate() {
         osc.set_wave(WAVES[choice(p.osc[i].wave.get(), WAVES.len())].1);
@@ -566,8 +627,8 @@ fn configure_lfo(lfo: &mut Lfo, p: &Parameters) {
     lfo.set_shape(LFO_SHAPES[choice(p.lfo_shape.get(), LFO_SHAPES.len())].1);
 }
 
-/// The synth's part of a voice: its oscillators, filter stages and filter envelope, and its
-/// noise chain.
+/// The synth's part of a voice: its oscillators, filter stages, amplitude and filter envelopes,
+/// and its noise chain.
 #[derive(Debug, Clone)]
 struct Tone {
     osc: [Oscillator; 2],
@@ -575,8 +636,14 @@ struct Tone {
     /// The low-pass stages; which run depends on the [`Order`].
     svf: [Svf; 2],
     one_pole: OnePole,
-    filter_env: Adsr,
+    /// The amplitude envelope, in dB, and the gain it peaks at for the note's velocity.
+    amp: CurvePlayer,
+    peak: f32,
+    filter_env: CurvePlayer,
     noise: NoiseVoice,
+    /// Whether a note has started since the last reset: a reset voice is silent even if an
+    /// envelope rests above silence.
+    active: bool,
 }
 
 impl Tone {
@@ -587,8 +654,11 @@ impl Tone {
             dc: OnePole::new(),
             svf: [Svf::new(), Svf::new()],
             one_pole: OnePole::new(),
-            filter_env: Adsr::new(),
+            amp: CurvePlayer::new(),
+            peak: 1.0,
+            filter_env: CurvePlayer::new(),
             noise: NoiseVoice::new(seed, sample_rate),
+            active: false,
         }
     }
 
@@ -634,40 +704,70 @@ impl Tone {
 }
 
 impl Sound for Tone {
-    /// The noise amplitude envelope's velocity sensitivity, 0 to 1.
-    type Start = f32;
+    /// The amplitude envelopes' velocity sensitivities, 0 to 1: the oscillator chain's, then the
+    /// noise chain's.
+    type Start = [f32; 2];
+    type Context = BakedCurves;
 
-    fn start(&mut self, _note: u8, velocity: f32, noise_velocity: f32) {
-        self.filter_env.gate_on(1.0);
-        self.noise.start(velocity, noise_velocity);
+    fn start(
+        &mut self,
+        _note: u8,
+        velocity: f32,
+        [amount, noise_amount]: [f32; 2],
+        c: &BakedCurves,
+    ) {
+        let env = &c.envelopes;
+        self.peak = peak(velocity, amount);
+        self.active = true;
+        self.amp.gate_on(&env[AMP_ENV]);
+        self.filter_env.gate_on(&env[FILTER_ENV]);
+        self.noise.start(velocity, noise_amount, c);
     }
 
-    fn release(&mut self) {
-        self.filter_env.gate_off();
-        self.noise.release();
+    fn release(&mut self, c: &BakedCurves) {
+        let env = &c.envelopes;
+        self.amp.gate_off(&env[AMP_ENV]);
+        self.filter_env.gate_off(&env[FILTER_ENV]);
+        self.noise.release(c);
     }
 
     fn sounding(&self) -> bool {
-        self.noise.sounding()
+        self.active && (amp_sounds(&self.amp) || self.noise.sounding())
     }
 
     fn level(&self) -> f32 {
-        self.noise.level()
+        if !self.active {
+            return 0.0;
+        }
+        let amp = if amp_sounds(&self.amp) {
+            amp_gain(self.amp.level(), self.peak)
+        } else {
+            0.0
+        };
+        amp.max(self.noise.level())
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, c: &BakedCurves) {
         for osc in &mut self.osc {
             osc.reset();
         }
         self.dc.reset();
         self.reset_filter();
-        self.filter_env.reset();
-        self.noise.reset();
+        let env = &c.envelopes;
+        self.amp.reset(&env[AMP_ENV]);
+        self.filter_env.reset(&env[FILTER_ENV]);
+        self.noise.reset(c);
+        self.active = false;
     }
 }
 
-/// The next sample of `voice`.
-fn render(voice: &mut Voice<Tone>, f: &Frame, table: &MinBlep, dc: &OnePoleCoefficients) -> f32 {
+/// The next sample of `voice`, with its envelopes read from `curves`.
+fn render(
+    voice: &mut Voice<Tone>,
+    f: &Frame,
+    (table, dc): (&MinBlep, &OnePoleCoefficients),
+    curves: &BakedCurves,
+) -> f32 {
     let pitch = f32::from(voice.note) + f.pitch;
     let tone = &mut voice.sound;
     let mut sum = 0.0;
@@ -678,8 +778,9 @@ fn render(voice: &mut Voice<Tone>, f: &Frame, table: &MinBlep, dc: &OnePoleCoeff
         sum += f.level[i] * osc.next(table);
     }
     let sample = tone.dc.process(sum, dc);
-    let filter_env = tone.filter_env.next_value();
-    let amp = voice.amp.next_value();
+    let env = &curves.envelopes;
+    let filter_env = tone.filter_env.next_value(&env[FILTER_ENV]);
+    let amp = amp_gain(tone.amp.next_value(&env[AMP_ENV]), tone.peak);
     let cutoff = (f.cutoff
         + f.filter_amount * filter_env
         + f.filter_velocity * voice.velocity
@@ -690,7 +791,7 @@ fn render(voice: &mut Voice<Tone>, f: &Frame, table: &MinBlep, dc: &OnePoleCoeff
     let bent = f32::from(voice.note) + f.bend;
     let noise = tone
         .noise
-        .render(bent, &f.noise, f.sample_rate, f.max_cutoff);
+        .render(bent, &f.noise, (f.sample_rate, f.max_cutoff), curves);
     let sample = sample * amp * f.tremolo;
     // While the chain is off it is not added at all, so the oscillators sound bit for bit as
     // they would without it.
@@ -721,6 +822,8 @@ struct Running {
 /// "Subtractive Synth" for its signal flow and parameters.
 pub struct Synth {
     parameters: Parameters,
+    /// The envelopes, baked; replaced whole by [`Node::set_data`].
+    curves: Arc<BakedCurves>,
     running: Option<Running>,
 }
 
@@ -734,6 +837,7 @@ impl Synth {
     pub fn new() -> Result<Self, Error> {
         Ok(Synth {
             parameters: Parameters::new()?,
+            curves: Arc::new(BakedCurves::defaults(&curve_specs())),
             running: None,
         })
     }
@@ -760,10 +864,15 @@ impl Node for Synth {
         // Sample rates are exact in `f32` well past any audio rate.
         #[allow(clippy::cast_precision_loss)]
         let rate = sample_rate.max(1) as f32;
+        let mut pool = Tone::pool(MAX_VOICES, sample_rate.max(1));
+        for voice in pool.voices.iter_mut() {
+            configure(voice, &self.parameters, rate, false);
+            voice.reset(&self.curves);
+        }
         self.running = Some(Running {
             sample_rate: rate,
             table,
-            pool: Tone::pool(MAX_VOICES, sample_rate.max(1)),
+            pool,
             lfo: Lfo::new(sample_rate, LFO_SEED),
             noise_lfo: Lfo::new(sample_rate, NOISE_LFO_SEED),
             ramps: Ramps::new(&self.parameters, sample_rate),
@@ -773,9 +882,19 @@ impl Node for Synth {
         });
     }
 
+    fn set_data(&mut self, data: NodeData) -> Option<NodeData> {
+        match data.downcast::<BakedCurves>() {
+            Ok(curves) if curves.fits(ENVELOPES, 0) => {
+                Some(std::mem::replace(&mut self.curves, curves) as NodeData)
+            }
+            Ok(curves) => Some(curves as NodeData),
+            Err(data) => Some(data),
+        }
+    }
+
     fn reset(&mut self) {
         if let Some(running) = self.running.as_mut() {
-            running.pool.reset();
+            running.pool.reset(&self.curves);
             running.lfo.reset(0.0);
             running.noise_lfo.reset(0.0);
             running.bend = 0.0;
@@ -786,6 +905,7 @@ impl Node for Synth {
 
     fn process(&mut self, inputs: &Inputs<'_>, outputs: &mut Outputs<'_>) {
         let p = &self.parameters;
+        let curves: &BakedCurves = &self.curves;
         let Some(running) = self.running.as_mut() else {
             if let Some((left, right)) = outputs.stereo_mut(0) {
                 left.fill(0.0);
@@ -825,15 +945,16 @@ impl Node for Synth {
                         let velocity = f32::from(velocity) / 127.0;
                         let amount = running.ramps.amp_velocity.target();
                         let noise_amount = running.ramps.noise.amp_velocity.target();
+                        let start = [amount, noise_amount];
                         running
                             .pool
-                            .note_on(note, velocity, limit, amount, false, noise_amount);
+                            .note_on(note, velocity, limit, 0.0, false, (start, curves));
                     }
                     Kind::NoteOn { note, .. } | Kind::NoteOff { note, .. } => {
-                        running.pool.note_off(note);
+                        running.pool.note_off(note, curves);
                     }
                     Kind::ControlChange { controller, value } if controller == SUSTAIN_PEDAL => {
-                        running.pool.set_pedal(value >= 64);
+                        running.pool.set_pedal(value >= 64, curves);
                     }
                     Kind::PitchBend { value } => {
                         running.bend =
@@ -859,7 +980,7 @@ impl Node for Synth {
                 noise: r.noise.next(),
             };
             let frame = block.frame(&values, lfo, noise_lfo);
-            let amp_velocity = r.amp_velocity.next_value();
+            r.amp_velocity.next_value();
             r.noise.amp_velocity.next_value();
             let gain = r.gain.next_value();
             let mut sum = 0.0;
@@ -868,8 +989,8 @@ impl Node for Synth {
                 if voice.is_free() {
                     continue;
                 }
-                let sample = render(voice, &frame, &running.table, &running.dc);
-                sum += sample * running.pool.step_fade(i, amp_velocity);
+                let sample = render(voice, &frame, (&running.table, &running.dc), curves);
+                sum += sample * running.pool.step_fade(i, 0.0, curves);
             }
             let out = sum * gain;
             left[n] = out;
@@ -900,7 +1021,7 @@ mod tests {
             let stepped = matches!(info.scale, Scale::Choice(_) | Scale::Integer);
             assert_eq!(info.is_automatable(), !stepped, "{}", info.name);
         }
-        assert_eq!(infos.len(), 50);
+        assert_eq!(infos.len(), 34);
         Ok(())
     }
 

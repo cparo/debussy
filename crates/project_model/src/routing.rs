@@ -15,6 +15,17 @@ use crate::error::Error;
 use crate::types::{CurveId, TrackId};
 use crate::zones::{SampleZone, check_zones};
 
+pub use instruments::InstrumentCurve;
+
+/// Checks the curves of an instrument node of kind `kind` (`instruments::check_curves`).
+///
+/// # Errors
+///
+/// [`Error::InvalidInstrumentCurve`].
+pub fn check_curves(kind: &str, curves: &BTreeMap<String, InstrumentCurve>) -> Result<(), Error> {
+    instruments::check_curves(kind, curves).map_err(Error::InvalidInstrumentCurve)
+}
+
 /// Identifies a routing node. Ids are never reused within a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub u64);
@@ -100,6 +111,9 @@ pub enum NodeKind {
         /// The sampler's key map; empty for every other instrument
         /// (`docs/architecture/instruments.md` "Sampler").
         zones: Vec<SampleZone>,
+        /// The drawn envelopes and keyboard curves, by the names the kind declares; a curve not
+        /// here is the kind's default (`docs/architecture/instruments.md` "Curve envelopes").
+        curves: BTreeMap<String, InstrumentCurve>,
     },
     /// A mixer (`docs/architecture/signal-graph.md` "Mixer"): `channels` mono inputs and one
     /// stereo output, with the parameter values that differ from their defaults, by name.
@@ -375,8 +389,10 @@ pub(crate) fn check_node(node: &Node) -> Result<(), Error> {
             kind,
             parameters,
             zones,
+            curves,
         } => {
             check_zones(kind, zones)?;
+            check_curves(kind, curves)?;
             check_parameters(parameters)
         }
         NodeKind::Mixer {
