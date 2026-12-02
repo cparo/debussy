@@ -100,7 +100,7 @@ pub(crate) fn moved<T: Copy + PartialEq>(from: Option<T>, order: &[T], forward: 
 /// with the control or port button at `focus` ringed; empty for a mixer or any other node with
 /// no display. The preset picker, if the kind has presets, and the ungrouped parameters come
 /// first, in a row; then one strip per group, in rows aligned in columns. An instrument's drawn
-/// curves are tiles at the top of their groups' strips, a group of only curves placed by
+/// curves are tiles at the top of their groups' strips, lined up with the controls below them, a group of only curves placed by
 /// [`curve_group_place`]. A row with a [row caption](signal_graph::ParameterInfo::row_caption)
 /// starts with a strip showing it. The node's display is not part of the panel: the dialog pins
 /// it above (`view::node_dialog`).
@@ -159,7 +159,7 @@ pub(crate) fn effect_panel<'a>(
         let tiles = curves
             .iter()
             .filter(|(spec, _)| spec.group == group.name)
-            .map(|(spec, curve)| curve_editor::tile(spec.clone(), curve.clone()));
+            .map(|(spec, curve)| after_port_room(curve_editor::tile(spec.clone(), curve.clone())));
         let strip = container(
             column![text(capitalised(group.name)).size(13)]
                 .extend(tiles)
@@ -222,6 +222,14 @@ fn curve_group_place(groups: &[Group<'_>], name: &str, row: u32) -> usize {
             .rposition(|g| g.row <= row)
             .map_or(0, |at| at + 1),
     }
+}
+
+/// `tile` after a space as wide as a control's curve port button and the gap after it, so it
+/// lines up with the controls below it.
+fn after_port_room<'a>(tile: Element<'a, Message>) -> Element<'a, Message> {
+    row![Space::new().width(Length::Fixed(PORT_ROOM)), tile]
+        .spacing(2)
+        .into()
 }
 
 /// A strip that only shows `caption`, at the start of a row of strips; it takes no focus.

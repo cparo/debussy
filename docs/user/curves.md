@@ -5,9 +5,10 @@ envelope, and the FM Synth's key scaling. You can draw any shape, not only a few
 
 ## Tiles
 
-In the synth's controls, each envelope and key-scaling strip starts with a small picture of its
-curve, called a tile. Click a tile to open that curve in the editor. A strip with two curves, such
-as an FM operator's **Key scaling**, captions each tile (**Level**, **Rate**).
+In the synth's controls, each curve is a small picture at the top of the strip it belongs to,
+called a tile, under a caption that names it: the **Filter** strip's **Filter envelope** and
+**Amp envelope**, for instance, or an FM operator's **Envelope**, **Key level** and **Key rate**.
+Click a tile to open that curve in the editor.
 
 ## The editor
 

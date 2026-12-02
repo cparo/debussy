@@ -190,7 +190,8 @@ enough to show the envelopes and the release, and redraw as you change a control
   | **Pulse width** | 5 – 95 % | 50 % | The pulse wave's shape. Greyed out unless **Wave** is **pulse**. |
   | **Level** | 0 – 1 | 1 (osc 1), 0.5 (osc 2) | How loud it is in the mix. |
 
-- **Filter** — removes what is above the cutoff.
+- **Filter** — removes what is above the cutoff. Its strip also holds the filter and amp
+  envelopes and **Amp velocity**.
 
   | Control | Range | Default | What it does |
   |---|---|---|---|
@@ -200,7 +201,7 @@ enough to show the envelopes and the release, and redraw as you change a control
   | **Envelope amount** | ±5 oct | 2 oct | How far the filter envelope moves the cutoff when a note starts. |
   | **Velocity amount** | 0 – 4 oct | 0 oct | How much brighter harder playing is. |
 
-- **Filter envelope** and **Amp envelope** — drawn curves (see
+  **Filter envelope** and **Amp envelope** are drawn curves (see
   [Drawing envelopes and key scaling](curves.md)). The filter envelope moves the cutoff, from 0
   to 1 of **Envelope amount**; by default it rises over 5 ms, falls to 0.3 over 0.3 s, holds
   while the key is down, and falls to 0 over 0.3 s once you let go. The amp envelope shapes each
@@ -217,9 +218,8 @@ enough to show the envelopes and the release, and redraw as you change a control
   | **Destination** | pitch, cutoff, amplitude | pitch | What it wobbles. |
   | **Depth** | 0 – 1 | 0 | How far; at 0 it does nothing. |
 
-The noise controls sit in a second row of strips, each under the oscillator-chain strip it
-mirrors: **Noise** under **Oscillator 2**, **Noise filter** under **Filter**, and so on. Both rows
-scroll together, and Tab runs along the top row, then the bottom.
+The noise controls follow the **LFO** in the same row of strips: **Noise**, **Noise filter** and
+**Noise LFO**.
 
 - **Noise** — the noise source.
 
@@ -229,7 +229,8 @@ scroll together, and Tab runs along the top row, then the bottom.
   | **Level** | 0 – 1 | 0 | How loud it is in the mix; at 0 the noise is off. |
 
 - **Noise filter** — boosts or cuts the noise around a centre that follows the note's pitch and
-  the pitch wheel.
+  the pitch wheel. Its strip also holds the noise's own filter and amp envelopes and
+  **Amp velocity**.
 
   | Control | Range | Default | What it does |
   |---|---|---|---|
@@ -238,11 +239,10 @@ scroll together, and Tab runs along the top row, then the bottom.
   | **Q** | 0.5 – 12 | 1 | How narrow: higher picks out a pitch from the noise. |
   | **Envelope amount** | ±5 oct | 0 oct | How far the noise filter envelope moves the centre. |
 
-- **Noise filter envelope** and **Noise amp envelope** — drawn curves like the filter and amp
-  envelopes, with the same defaults. The noise amp
-  envelope shapes the noise's loudness on its own, so it can fade before the tone does or ring on
-  after it; **Noise amp velocity**, 0 – 1 (default 0.7), sets how much louder harder playing
-  makes the noise.
+  Its **Filter envelope** and **Amp envelope** are drawn curves like the main filter and amp
+  envelopes, with the same defaults. Its amp envelope shapes the noise's loudness on its own, so
+  it can fade before the tone does or ring on after it; its **Amp velocity**, 0 – 1 (default
+  0.7), sets how much louder harder playing makes the noise.
 - **Noise LFO** — a second LFO with the same controls and defaults as the **LFO**, for the noise.
   Its **Destination** is **bell frequency** (the noise filter's centre), **bell gain** (its boost)
   or **amplitude**.

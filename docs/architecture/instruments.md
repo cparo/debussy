@@ -70,19 +70,17 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
   | Group | Parameters |
   |---|---|
   | oscillator 1, 2 | wave, octave (±3), detune (±100 cents), pulse width (5–95%), level (0–1) |
-  | filter | filter order (1–4 poles, shown as 6–24 dB/octave), cutoff (20 Hz–20 kHz), resonance (Q 0.5–12), envelope amount (±5 oct), velocity amount (0–4 oct) |
-  | amp envelope | amp velocity (0–1) |
+  | filter | filter order (1–4 poles, shown as 6–24 dB/octave), cutoff (20 Hz–20 kHz), resonance (Q 0.5–12), envelope amount (±5 oct), velocity amount (0–4 oct), amp velocity (0–1) |
   | lfo | rate (0.01–20 Hz), shape, destination (pitch, cutoff, amplitude), depth (0–1) |
   | noise | noise type (white, pink, brown), noise level (0–1, default 0) |
-  | noise filter | octave (±4 oct), gain (±24 dB), Q (0.5–12), envelope amount (±5 oct) |
-  | noise amp envelope | noise amp velocity (0–1) |
+  | noise filter | octave (±4 oct), gain (±24 dB), Q (0.5–12), envelope amount (±5 oct), noise amp velocity (0–1) |
   | noise lfo | as the lfo, destination bell frequency, bell gain or amplitude |
   | (none) | bend range (0–24 st), voices (1–16), gain (−48 to +12 dB) |
 - **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
   LFOs return to phase 0.
-- **Dialog rows.** The noise groups are in the dialog's second row, under the oscillator
-  chain's, the first captioned "^ DCO Chain / Noise Chain >"
-  ([ADR-0175](../adrs/0175-a-node-s-group-strips-are-laid-out-in-rows-aligned.md)).
+- **Dialog rows.** Every group is in row 0, the noise groups after the oscillator chain's. No
+  row has a caption
+  ([ADR-0187](../adrs/0187-an-instrument-s-drawn-curves-sit-in-the-strip-of.md)).
 - **Display.** Its dialog shows one note it plays, as described in
   `docs/architecture/effect-displays.md` "Synth note display".
 
@@ -144,8 +142,8 @@ one original default patch and no factory patches.
   | (none) | bend range (0–24 st), voices (1–16), gain (−48 to +12 dB) |
 - **Reset.** Every voice falls silent at once, the pedal lifts, the bend returns to centre and the
   LFO returns to phase 0.
-- **Dialog rows.** The algorithm, pitch envelope and LFO groups are in row 0; operator *N*'s three
-  groups are in row *N*, so the operators line up as a table. No row has a caption.
+- **Dialog rows.** Every group is in row 0: algorithm, LFO, then operator 1 to 6. No row has a
+  caption ([ADR-0187](../adrs/0187-an-instrument-s-drawn-curves-sit-in-the-strip-of.md)).
 - **Display.** Its dialog shows one note it plays, as described in
   `docs/architecture/effect-displays.md` "Synth note display".
 
@@ -159,7 +157,7 @@ the user draws, saved on the instrument node; the Sampler keeps its ADSR.
 - **Curves.** Drawn, sustained, glided and baked as `docs/architecture/modulation.md`
   "Instrument curves" sets out. Each kind declares its curves in its registry entry
   (`instruments::curve_specs`): name, envelope or keyboard curve, range, unit, dialog group,
-  caption (empty for a group's only curve) and default; the dialog draws them as
+  caption (empty when the group's heading names it) and default; the dialog draws them as
   `docs/architecture/node-dialogs.md` "Curve editor" sets out. Units: amp dB (−96 to 0), pitch semitones (±48), filter and noise-filter amount (0–1),
   key level dB (±48), key rate log2 time factor (±3, `oct`).
 - **Names.** Subtractive Synth: `filter envelope`, `amp envelope`, `noise filter envelope`,
@@ -167,6 +165,11 @@ the user draws, saved on the instrument node; the Sampler keeps its ADSR.
   `op N key rate` for N from 1 to 6. A curve a kind does not declare, or one outside its rules,
   is refused; a node of an unknown kind keeps up to 64 curves within the limits of 64 finite
   anchors and a sustain index among them.
+- **Groups.** Each curve is drawn in the group of the controls it works with, captioned: the
+  Subtractive Synth's `filter envelope` and `amp envelope` in `filter`, its noise envelopes in
+  `noise filter`; the FM Synth's `pitch envelope` in `lfo`, and `op N envelope`,
+  `op N key level` and `op N key rate` in `operator N`
+  ([ADR-0187](../adrs/0187-an-instrument-s-drawn-curves-sit-in-the-strip-of.md)).
 - **Defaults.** The Subtractive Synth's amp envelopes rise from −96 dB to 0 dB over 5 ms on a
   curve that rises fast and eases in, fall to −1.94 dB over 0.2 s, hold, and fall to −96 dB
   over 0.25 s; its filter envelopes rise to 1 over 5 ms, ease down to 0.3 over 0.3 s, hold,

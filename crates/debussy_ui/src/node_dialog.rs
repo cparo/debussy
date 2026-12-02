@@ -878,12 +878,9 @@ mod tests {
             "oscillator 1",
             "oscillator 2",
             "filter",
-            // The filter envelopes are drawn curves, with no parameter to focus.
-            "amp envelope",
             "lfo",
             "noise",
             "noise filter",
-            "noise amp envelope",
             "noise lfo",
         ];
         assert_eq!(groups, expected);

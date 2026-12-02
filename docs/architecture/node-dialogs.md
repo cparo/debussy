@@ -69,8 +69,8 @@ curve, and drags and arrow keys leave it unchanged
 ## Curve editor
 
 An instrument's drawn curves (`docs/architecture/instruments.md` "Curve envelopes") are tiles,
-104 × 44 pixels, at the top of their groups' strips, captioned only when a group has more than
-one; a group with only curves has a strip after the last group of its row whose name begins its
+104 × 44 pixels, at the top of their groups' strips, under their captions if they have one,
+indented by a port button's room so they line up with the controls below; a group with only curves has a strip after the last group of its row whose name begins its
 own, else at its row's end. A tile press replaces the scrolling body with the editor, the
 window's width and 300 pixels tall, under a heading with "Reset" (the kind's default, one step)
 and × (back to the controls); the display above shows a dragged curve once the drag ends. An envelope's
