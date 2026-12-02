@@ -19,11 +19,6 @@ use crate::voices::peak;
 pub(super) const NOISE_SEED: u64 = 0x0015_E5ED_0000;
 /// The noise LFO's random seed, fixed so a render repeats.
 pub(super) const NOISE_LFO_SEED: u64 = 0x5EED_5718;
-/// The dialog row the noise chain's groups are drawn in, under the oscillator chain's.
-pub(super) const ROW: u32 = 1;
-/// The caption that starts the noise row, pointing up to the oscillator chain and along the
-/// noise chain.
-const ROW_CAPTION: &str = "^ DCO Chain\nNoise Chain >";
 /// The bell's gain limit, in dB each way; also the noise LFO's gain range at full depth.
 const BELL_GAIN_DB: f32 = 24.0;
 
@@ -74,9 +69,7 @@ impl NoiseParameters {
     pub fn new() -> Result<Self, Error> {
         let grouped = |group: &'static str| {
             move |name: &str, min, max, default| {
-                ParameterInfo::new(name, min, max, default)
-                    .with_group(group)
-                    .in_row(ROW)
+                ParameterInfo::new(name, min, max, default).with_group(group)
             }
         };
         let (noise, filter, lfo) = (
@@ -86,9 +79,7 @@ impl NoiseParameters {
         );
         Ok(NoiseParameters {
             kind: Parameter::new(
-                noise("noise type", 0.0, 2.0, 0.0)
-                    .with_scale(Scale::Choice(names(&COLOURS)))
-                    .with_row_caption(ROW_CAPTION),
+                noise("noise type", 0.0, 2.0, 0.0).with_scale(Scale::Choice(names(&COLOURS))),
             )?,
             // 0 by default, so a project saved before the noise chain sounds as it did.
             level: Parameter::new(noise("noise level", 0.0, 1.0, 0.0))?,
@@ -377,13 +368,12 @@ mod tests {
     }
 
     #[test]
-    fn test_every_noise_group_is_in_the_second_row_captioned_at_its_start() -> Result<(), Error> {
+    fn test_every_noise_group_is_in_the_top_row_uncaptioned() -> Result<(), Error> {
         let p = NoiseParameters::new()?;
         let all = p.all();
-        assert!(all.iter().all(|q| q.info().row == ROW), "row");
         assert_eq!(all[0].info().name, "noise type");
-        assert_eq!(all[0].info().row_caption.as_deref(), Some(ROW_CAPTION));
-        assert!(all[1..].iter().all(|q| q.info().row_caption.is_none()));
+        assert!(all.iter().all(|q| q.info().row == 0), "row");
+        assert!(all.iter().all(|q| q.info().row_caption.is_none()));
         Ok(())
     }
 

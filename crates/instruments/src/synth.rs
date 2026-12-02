@@ -60,7 +60,7 @@ const ENVELOPES: usize = 4;
 
 /// The curves a synth draws, in the order it reads them (`docs/architecture/instruments.md`
 /// "Curve envelopes"): its filter and amplitude envelopes, in the filter's group, then the noise
-/// chain's, in the noise filter's. The defaults
+/// chain's, in the noise filter's, all in the top row. The defaults
 /// follow the envelopes the synth had before they were drawn.
 pub(crate) fn curve_specs() -> Vec<CurveSpec> {
     let amp = (AMP_DB, "dB");
@@ -87,7 +87,7 @@ pub(crate) fn curve_specs() -> Vec<CurveSpec> {
         CurveSpec::envelope(
             "noise filter envelope",
             "noise filter",
-            noise::ROW,
+            0,
             amount,
             amount_adsr(0.005, 0.3, 0.3, 0.3),
         )
@@ -95,7 +95,7 @@ pub(crate) fn curve_specs() -> Vec<CurveSpec> {
         CurveSpec::envelope(
             "noise amp envelope",
             "noise filter",
-            noise::ROW,
+            0,
             amp,
             amp_adsr(0.005, 0.2, sustain, 0.25),
         )
