@@ -23,7 +23,7 @@
 //!   linear or cubic Hermite interpolation, and [`hermite`], the 4-point Hermite kernel itself.
 //! - `resample`: [`Resampler`], exact rational polyphase sample-rate conversion (ADR-0036).
 //! - `oscillator`: [`Oscillator`], saw, pulse and triangle waves band-limited by a [`MinBlep`]
-//!   table, and [`note_to_hz`] (ADR-0148).
+//!   table and a sine, and [`note_to_hz`] (ADR-0148).
 //! - `oversample`: [`Oversampler`], 2× or 4× oversampling around a nonlinearity (ADR-0102).
 //! - `error`: [`Error`].
 

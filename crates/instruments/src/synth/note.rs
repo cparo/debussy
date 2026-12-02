@@ -315,6 +315,46 @@ mod tests {
     }
 
     #[test]
+    fn test_render_sine_has_no_harmonics() -> TestResult {
+        let mut stft = Stft::new(8192)?;
+        let mut magnitudes = vec![0.0; stft.bins()];
+        let bin_hz = RATE as f32 / 8192.0;
+        // Each oscillator alone, with the filter open.
+        for (on, off) in [(1, 2), (2, 1)] {
+            let names = ["wave", "level", "detune"].map(|name| format!("osc {on} {name}"));
+            let silent = format!("osc {off} level");
+            let note = drawn(
+                &[
+                    (&names[0], 3.0),
+                    (&names[1], 1.0),
+                    (&names[2], 0.0),
+                    (&silent, 0.0),
+                    ("cutoff", 20_000.0),
+                    ("envelope amount", 0.0),
+                ],
+                &[("amp envelope", full(0.25))],
+            )?
+            .render();
+            stft.magnitudes(&note.samples()[2_048..2_048 + 8192], &mut magnitudes)?;
+            let (mut fundamental, mut other) = (0.0_f32, 0.0_f32);
+            for (k, &magnitude) in magnitudes.iter().enumerate() {
+                if (k as f32 - 440.0 / bin_hz).abs() <= 4.0 {
+                    fundamental = fundamental.max(magnitude);
+                } else {
+                    other = other.max(magnitude);
+                }
+            }
+            assert!(fundamental > 0.0, "osc {on}");
+            // 50 dB down; a triangle's third harmonic is only 19 dB down.
+            assert!(
+                other < fundamental * db_to_gain(-50.0),
+                "osc {on}: {other} against {fundamental}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_levels_nan_above_nyquist() -> TestResult {
         let note = note_curve(&values_with(&[])?, &BTreeMap::new(), 22_050)
             .ok_or("no curve")?

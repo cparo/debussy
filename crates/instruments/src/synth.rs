@@ -118,11 +118,13 @@ pub(super) fn amp_sounds(player: &CurvePlayer) -> bool {
     !player.is_idle() || player.level() > AMP_DB.min
 }
 
-/// The oscillator waveforms, in the order of the `wave` parameters' choices.
-const WAVES: [(&str, Wave); 3] = [
+/// The oscillator waveforms, in the order of the `wave` parameters' choices. Projects save the
+/// index, so a new wave goes last.
+const WAVES: [(&str, Wave); 4] = [
     ("saw", Wave::Saw),
     ("pulse", Wave::Pulse),
     ("triangle", Wave::Triangle),
+    ("sine", Wave::Sine),
 ];
 /// The index of the pulse wave in [`WAVES`], the `wave` choice that enables `pulse width`.
 const PULSE: u32 = 1;
@@ -207,7 +209,7 @@ impl OscillatorParameters {
         };
         Ok(OscillatorParameters {
             wave: Parameter::new(
-                info("wave", 0.0, 2.0, 0.0).with_scale(Scale::Choice(names(&WAVES))),
+                info("wave", 0.0, 3.0, 0.0).with_scale(Scale::Choice(names(&WAVES))),
             )?,
             octave: Parameter::new(info("octave", -3.0, 3.0, 0.0).with_scale(Scale::Integer))?,
             detune: Parameter::new(info("detune", -100.0, 100.0, detune).with_unit("cents"))?,
@@ -1123,6 +1125,22 @@ mod tests {
     }
 
     #[test]
+    fn test_waves_keep_the_indices_projects_save() -> Result<(), Error> {
+        assert_eq!(
+            WAVES.map(|(name, _)| name),
+            ["saw", "pulse", "triangle", "sine"]
+        );
+        assert_eq!(
+            WAVES.map(|(_, wave)| wave),
+            [Wave::Saw, Wave::Pulse, Wave::Triangle, Wave::Sine]
+        );
+        for osc in &Parameters::new()?.osc {
+            assert_eq!(osc.wave.info().max, (WAVES.len() - 1) as f32);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_pulse_width_is_enabled_only_for_the_pulse_wave() -> Result<(), Error> {
         let p = Parameters::new()?;
         assert_eq!(WAVES[PULSE as usize].1, Wave::Pulse);
@@ -1131,6 +1149,7 @@ mod tests {
             assert!(width.is_enabled(|_| 1.0));
             assert!(!width.is_enabled(|_| 0.0), "saw");
             assert!(!width.is_enabled(|_| 2.0), "triangle");
+            assert!(!width.is_enabled(|_| 3.0), "sine");
             let by = width.enabled_while.as_ref().map(|(by, _)| by.as_str());
             assert_eq!(by, Some(osc.wave.info().name.as_str()));
         }
