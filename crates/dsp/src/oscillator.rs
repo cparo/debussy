@@ -1,5 +1,5 @@
 //! Audio-rate oscillators: naive saw, pulse and triangle waves corrected at each discontinuity by a
-//! minimum-phase band-limited step (MinBLEP), and [`note_to_hz`]
+//! minimum-phase band-limited step (MinBLEP), a sine, which needs no correction, and [`note_to_hz`]
 //! (`docs/architecture/instruments.md` "Subtractive Synth", ADR-0148).
 //!
 //! A [`MinBlep`] table holds the step's residual: the band-limited step minus the ideal one,
@@ -9,7 +9,7 @@
 //! height and read at the step's fractional position, into a short ring of pending corrections.
 //! The residual is causal, so no output is delayed.
 
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 use crate::error::Error;
 use crate::fft::{Complex, Fft};
@@ -142,10 +142,13 @@ pub enum Wave {
     Pulse,
     /// A rise from −1 to 1 and a fall back, integrated from a square.
     Triangle,
+    /// A sine, starting at 0 and rising.
+    Sine,
 }
 
-/// A phase-accumulator oscillator whose saw and pulse steps are corrected by a [`MinBlep`], and
-/// whose triangle is a leaky integral of its corrected square. Never allocates.
+/// A phase-accumulator oscillator whose saw and pulse steps are corrected by a [`MinBlep`], whose
+/// triangle is a leaky integral of its corrected square, and whose sine is read straight from the
+/// phase. Never allocates.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Oscillator {
     wave: Wave,
@@ -253,6 +256,7 @@ impl Oscillator {
                 self.position = (self.position + 1) % BLEP_SAMPLES;
                 return self.triangle;
             }
+            Wave::Sine => (TAU * self.phase).sin(),
         };
         let out = naive + self.pending[self.position];
         self.pending[self.position] = 0.0;
@@ -389,6 +393,47 @@ mod tests {
             let peak = signal.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
             assert!((0.8..1.45).contains(&peak), "{wave:?} peak {peak}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn test_sine_is_only_its_fundamental_at_full_level() -> TestResult {
+        let table = MinBlep::new()?;
+        let mut osc = Oscillator::new();
+        osc.set_wave(Wave::Sine);
+        osc.set_frequency(480.0, RATE);
+        // It starts at 0 and rises: a quarter of its 100-sample cycle later it peaks.
+        let start: Vec<f32> = (0..25).map(|_| osc.next(&table)).collect();
+        assert!(start[0] > 0.0 && start[0] < 0.1, "{}", start[0]);
+        assert!(start.windows(2).all(|w| w[1] > w[0]));
+
+        // Not a multiple of the bin width. Harmonics count as other power here.
+        let hz = 1_003.0;
+        let signal = render(Wave::Sine, hz, 16_384, Some(&table));
+        let mut fft = RealFft::new(signal.len())?;
+        let window = crate::fft::hann(signal.len());
+        let input: Vec<f32> = signal
+            .iter()
+            .zip(window.iter())
+            .map(|(s, w)| s * w)
+            .collect();
+        let mut bins = vec![Complex::default(); fft.bins()];
+        fft.forward(&input, &mut bins)?;
+        let centre = hz * signal.len() as f32 / RATE;
+        let (mut fundamental, mut other) = (0.0_f64, 0.0_f64);
+        for (k, bin) in bins.iter().enumerate() {
+            let power = f64::from(bin.abs().powi(2));
+            // Wide enough that the Hann window's own leakage is far below the limit.
+            if (k as f32 - centre).abs() <= 10.0 {
+                fundamental += power;
+            } else {
+                other += power;
+            }
+        }
+        let share = other / (fundamental + other);
+        assert!(share < 1e-5, "{share}");
+        let peak = signal.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!((peak - 1.0).abs() < 1e-3, "{peak}");
         Ok(())
     }
 

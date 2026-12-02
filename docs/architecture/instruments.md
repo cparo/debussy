@@ -13,8 +13,8 @@ mono, the same signal on both channels. Synthesizer kinds are shown by their kin
 - **Voices.** A fixed pool of 16 voices, made in `prepare`; `process` allocates nothing. The
   `voices` parameter (1 to 16) limits which voices a new note may take; voices above it finish
   their notes.
-- **Signal flow per voice.** Two oscillators (`dsp::Oscillator`, saw, pulse or triangle,
-  band-limited by `dsp::MinBlep`), each at the note plus its octave and detune and scaled by its
+- **Signal flow per voice.** Two oscillators (`dsp::Oscillator`: saw, pulse or triangle,
+  band-limited by `dsp::MinBlep`, or sine, which needs no band-limiting), each at the note plus its octave and detune and scaled by its
   level, are summed (`pulse width` is disabled unless the wave is pulse;
   [ADR-0173](../adrs/0173-a-control-can-be-disabled-by-any-stepped-parameter.md)); a 5 Hz one-pole high-pass removes their DC; a low-pass of the chosen order
   filters them (see **Filter order**); the amplitude envelope's gain scales the result.
