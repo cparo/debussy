@@ -21,6 +21,11 @@ pub fn lame_candidates() -> Vec<PathBuf> {
     lame_candidates_in(std::env::var_os("PATH").as_deref())
 }
 
+/// The user's home folder, from `HOME`; `None` if that is not set.
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
 /// The folder new projects go in and Open lists: `~/Music/Debussy`; `None` if `HOME` is not
 /// set.
 pub fn projects_dir() -> Option<PathBuf> {

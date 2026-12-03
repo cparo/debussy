@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,6 +20,9 @@ use crate::validate::{self, MAX_NAME_BYTES, SAMPLE_RATES};
 
 /// The largest file this build will read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A project bundle's extension.
+pub const BUNDLE_EXTENSION: &str = "debussy";
 
 /// The most named versions a bundle may hold.
 pub const MAX_VERSIONS: usize = 10_000;
@@ -63,7 +66,8 @@ impl Bundle {
     ///
     /// # Errors
     ///
-    /// [`Error::SampleRate`], [`Error::Exists`], [`Error::Locked`], [`Error::Io`].
+    /// [`Error::SampleRate`], [`Error::Exists`], [`Error::Inside`] when `path` is inside another
+    /// bundle, [`Error::Locked`], [`Error::Io`].
     pub fn create(path: &Path, sample_rate: u32) -> Result<Bundle, Error> {
         if !SAMPLE_RATES.contains(&sample_rate) {
             return Err(Error::SampleRate(sample_rate));
@@ -71,6 +75,7 @@ impl Bundle {
         if path.exists() {
             return Err(Error::Exists(path.to_owned()));
         }
+        refuse_inside_bundle(path)?;
         for dir in [AUDIO_DIR, VERSIONS_DIR, CACHE_DIR] {
             let dir = path.join(dir);
             fs::create_dir_all(&dir).map_err(io(&dir))?;
@@ -88,8 +93,9 @@ impl Bundle {
         Ok(bundle)
     }
 
-    /// Opens the bundle at `path`: locks it (creating `lock` if missing), deletes files left
-    /// half-written by a crash, reads and checks `project.json` and every version (a file from
+    /// Opens the bundle at `path`: checks that it holds a `project.json`, without which nothing
+    /// there is touched, locks it (creating `lock` if missing), reads and checks `project.json`,
+    /// deletes files left half-written by a crash, reads and checks every version (a file from
     /// elsewhere is untrusted), recovers the takes of a pass a crash cut off
     /// ([`Bundle::take_recovery`]), then deletes audio files that neither the state, any version
     /// nor a recovered take uses. A file that cannot be deleted is left for the next open. The
@@ -97,18 +103,13 @@ impl Bundle {
     ///
     /// # Errors
     ///
-    /// [`Error::Locked`] when another process has the bundle open, [`Error::Io`] (including a file
-    /// system that cannot lock), [`Error::Json`], [`Error::NewerFormat`], [`Error::TooLarge`],
-    /// [`Error::Invalid`].
+    /// [`Error::NotAProject`], [`Error::Locked`] when another process has the bundle open,
+    /// [`Error::Io`] (including a file system that cannot lock), [`Error::Json`],
+    /// [`Error::NewerFormat`], [`Error::TooLarge`], [`Error::Invalid`].
     pub fn open(path: &Path) -> Result<(Bundle, Session), Error> {
-        let lock = lock(path)?;
-        let versions_dir = path.join(VERSIONS_DIR);
-        let mut files = Files::new();
-        remove_temp_files(path, &mut files)?;
-        if versions_dir.is_dir() {
-            remove_temp_files(&versions_dir, &mut files)?;
-        }
         let project_path = path.join(PROJECT_FILE);
+        check_is_project(path, &project_path)?;
+        let lock = lock(path)?;
         let saved = read_saved(&project_path)?;
         let sample_rate = saved.sample_rate;
         if saved.name.is_some() || saved.saved_at.is_some() {
@@ -116,6 +117,14 @@ impl Bundle {
         }
         let state = validate::from_saved(saved).map_err(|r| invalid(&project_path, &r))?;
 
+        // Only now is it sure that the `.tmp` files here are Debussy's: any folder can be chosen,
+        // and other programs have a `project.json` too.
+        let versions_dir = path.join(VERSIONS_DIR);
+        let mut files = Files::new();
+        remove_temp_files(path, &mut files)?;
+        if versions_dir.is_dir() {
+            remove_temp_files(&versions_dir, &mut files)?;
+        }
         let mut versions = BTreeMap::new();
         if versions_dir.is_dir() {
             for file in json_files(&versions_dir)? {
@@ -417,6 +426,64 @@ fn lock(bundle: &Path) -> Result<File, Error> {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(Error::Locked(bundle.to_owned())),
         Err(TryLockError::Error(source)) => Err(Error::Io { path, source }),
+    }
+}
+
+/// Refuses `path`, changing nothing there, if it has no `project.json` at `project_path`.
+fn check_is_project(path: &Path, project_path: &Path) -> Result<(), Error> {
+    match fs::metadata(project_path) {
+        Ok(found) if found.is_file() => Ok(()),
+        Err(source)
+            if !path.exists()
+                || !matches!(
+                    source.kind(),
+                    ErrorKind::NotFound | ErrorKind::NotADirectory
+                ) =>
+        {
+            Err(Error::Io {
+                path: path.to_owned(),
+                source,
+            })
+        }
+        _ => Err(Error::NotAProject(path.to_owned())),
+    }
+}
+
+/// The innermost project bundle that `path`, which need not exist, is inside of; `None` if it is
+/// in none. A bundle is a directory named `*.debussy`, or one holding both a `project.json` and an
+/// `audio` directory, as a renamed one does.
+pub fn enclosing_bundle(path: &Path) -> Option<PathBuf> {
+    let path = std::path::absolute(path).ok()?;
+    // Where part of the path does not exist yet, it starts from the part that does.
+    let dir = path
+        .ancestors()
+        .skip(1)
+        .find_map(|d| d.canonicalize().ok())?;
+    dir.ancestors()
+        .find(|dir| {
+            dir.is_dir()
+                && (dir
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(BUNDLE_EXTENSION))
+                    || (dir.join(PROJECT_FILE).is_file() && dir.join(AUDIO_DIR).is_dir()))
+        })
+        .map(Path::to_owned)
+}
+
+/// Refuses a `path` for a new file or bundle that is inside a project bundle, where Debussy deletes
+/// files it does not know, and where a save dialog can go on a system that shows a project as a
+/// plain folder.
+///
+/// # Errors
+///
+/// [`Error::Inside`].
+pub fn refuse_inside_bundle(path: &Path) -> Result<(), Error> {
+    match enclosing_bundle(path) {
+        Some(bundle) => Err(Error::Inside {
+            path: path.to_owned(),
+            bundle,
+        }),
+        None => Ok(()),
     }
 }
 

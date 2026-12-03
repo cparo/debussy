@@ -16,7 +16,7 @@ use import_export::{
 };
 use platform_interfaces::{Codecs, FlacDepth};
 use project_model::{Clip, Session, Source, State};
-use project_storage::Bundle;
+use project_storage::{Bundle, Error as StorageError, enclosing_bundle};
 use signal_graph::Config;
 use wav_files::WavReader;
 
@@ -25,12 +25,60 @@ use crate::platform::SystemCodecs;
 /// The largest block the engine processes, in frames.
 pub const MAX_BLOCK: usize = 1024;
 
-/// Opens `path`, creating it at `sample_rate` if it does not exist.
+/// Whether `path` names a zip file, which Open treats as a project archive.
+pub fn is_archive(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+}
+
+/// What the window says about `error` in place of its own words, if it can say what to do instead.
+pub fn advice(error: &StorageError) -> Option<String> {
+    let name = |path: &Path| {
+        path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
+    };
+    let stem = |path: &Path| {
+        path.file_stem()
+            .map_or_else(|| name(path), |s| s.to_string_lossy().into_owned())
+    };
+    match error {
+        StorageError::Inside { bundle, .. } => Some(format!(
+            "Nothing can be saved inside the project {}. Choose a place outside it.",
+            stem(bundle)
+        )),
+        StorageError::NotAProject(path) => Some(match enclosing_bundle(path) {
+            Some(bundle) => format!(
+                "{} is a part of the project {}. Choose {} instead.",
+                name(path),
+                stem(&bundle),
+                name(&bundle)
+            ),
+            None => format!(
+                "{} is not a Debussy project. A project is a folder such as Song.debussy.",
+                name(path)
+            ),
+        }),
+        _ => None,
+    }
+}
+
+/// Opens `path`, creating it at `sample_rate` if it does not exist. A project archive is refused:
+/// it would have to be unpacked somewhere the user has not named, and a missing one would become a
+/// project named like an archive.
 ///
 /// # Errors
 ///
-/// If the bundle cannot be created or read.
+/// If `path` names an archive, or the bundle cannot be created or read.
 pub fn open_or_create(path: &Path, sample_rate: u32) -> Result<(Bundle, Session)> {
+    if is_archive(path) && !path.is_dir() {
+        bail!(
+            "{} is named like a project archive, which can only be opened from the window. Start \
+             Debussy without it, and choose it there",
+            path.display()
+        );
+    }
     if !path.exists() {
         Bundle::create(path, sample_rate)
             .with_context(|| format!("creating {}", path.display()))?;
@@ -244,4 +292,17 @@ pub fn export_state(
     )
     .with_context(|| format!("exporting {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_archive_matches_zip_extension_only() {
+        assert!(is_archive(Path::new("/a/Song.debussy.zip")));
+        assert!(is_archive(Path::new("/a/Song.ZIP")));
+        assert!(!is_archive(Path::new("/a/Song.debussy")));
+        assert!(!is_archive(Path::new("/a/zip")));
+    }
 }

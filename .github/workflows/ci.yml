@@ -40,6 +40,12 @@ jobs:
       - run: cargo xtask precommit
       - run: cargo build --workspace
       - run: cargo test --workspace --no-fail-fast
+      # The runner has a desktop, so the real window can be opened on it.
+      - run: cargo test -p debussy --test window -- --ignored --test-threads 1 --nocapture
+        timeout-minutes: 15
+      # Only a release build has no console of its own.
+      - run: cargo test --release -p debussy --test command_line --test window -- --include-ignored --test-threads 1 --nocapture
+        timeout-minutes: 40
 
   windows-msrv:
     name: Windows MSRV (1.90)

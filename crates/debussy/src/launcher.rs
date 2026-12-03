@@ -8,21 +8,22 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use audio_engine::Engine;
-use debussy_ui::{App, Launcher, ProjectEntry, Start};
+use debussy_ui::{App, Browse, Launcher, OnWindow, ProjectEntry, Start};
 use engine_bridge::{Bridge, Samples};
 use import_export::Lame;
 use platform_interfaces::MidiDevices;
 use project_model::Session;
 use project_storage::{
-    ARCHIVE_SPACE_MARGIN, AppSettings, Bundle, Error as StorageError, delete_bundle, unpack_archive,
+    ARCHIVE_SPACE_MARGIN, AppSettings, BUNDLE_EXTENSION as EXTENSION, Bundle,
+    Error as StorageError, delete_bundle, unpack_archive,
 };
 use signal_graph::Config;
 
-use crate::platform::{SystemDevices, SystemMidi, folders};
+use crate::dialogs::Dialogs;
+use crate::platform::{SystemDevices, SystemMidi, documents, folders};
+use crate::project::is_archive;
 use crate::{audio, project, services};
 
-/// A project bundle's extension.
-const EXTENSION: &str = "debussy";
 /// The file every project bundle holds; its modification time is the project's age.
 const PROJECT_FILE: &str = "project.json";
 /// The most projects the Open browser lists.
@@ -33,7 +34,10 @@ const MAX_LISTED: usize = 1000;
 pub struct AppLauncher {
     settings_path: PathBuf,
     projects_dir: Option<PathBuf>,
+    /// Asked for once: the interface wants it each time it draws the Open browser.
+    home_dir: Option<PathBuf>,
     lame: Option<Lame>,
+    dialogs: Dialogs,
 }
 
 impl AppLauncher {
@@ -48,7 +52,9 @@ impl AppLauncher {
         AppLauncher {
             settings_path,
             projects_dir,
+            home_dir: folders::home_dir(),
             lame,
+            dialogs: Dialogs::default(),
         }
     }
 
@@ -75,6 +81,7 @@ impl AppLauncher {
         let (engine, processor) = Engine::new(runner, output, rate)?;
         let settings_path = self.settings_path.clone();
         let lame = self.lame.clone();
+        let dialogs = self.dialogs.clone();
         Ok(Box::new(move || {
             let settings = AppSettings::load(&settings_path);
             let (audio, started) = audio::AudioOutput::start(
@@ -83,19 +90,25 @@ impl AppLauncher {
                 processor,
                 settings.device.as_deref(),
             );
+            let (midi, midi_error) = midi_devices();
             let services = Box::new(services::AppServices::new(
                 bundle,
                 audio,
                 settings,
                 settings_path,
                 lame,
-                midi_devices(),
+                midi,
+                dialogs,
             ));
             let mut app = App::new(session, rate, bridge, engine, services);
             app.set_project_name(name);
-            if let Err(error) = started {
-                // The window still opens; another device can be chosen there.
-                app.set_status(format!("No audio output: {error:#}"));
+            // The window still opens; another device can be chosen there.
+            let audio_error = started
+                .err()
+                .map(|error| format!("No audio output: {error:#}"));
+            let problems: Vec<String> = audio_error.into_iter().chain(midi_error).collect();
+            if !problems.is_empty() {
+                app.set_status(problems.join(". "));
             }
             app
         }))
@@ -141,22 +154,13 @@ impl AppLauncher {
     }
 }
 
-/// The system's MIDI endpoints, or `None` (MIDI input then offered nowhere) if the system has no
-/// MIDI to give.
-fn midi_devices() -> Option<Box<dyn MidiDevices>> {
+/// The system's MIDI endpoints, or if it has no MIDI to give, none (MIDI is then offered nowhere)
+/// and what the status line says about it.
+fn midi_devices() -> (Option<Box<dyn MidiDevices>>, Option<String>) {
     match SystemMidi::new() {
-        Ok(midi) => Some(Box::new(midi)),
-        Err(error) => {
-            eprintln!("debussy: MIDI is not available: {error}");
-            None
-        }
+        Ok(midi) => (Some(Box::new(midi)), None),
+        Err(error) => (None, Some(format!("MIDI is not available: {error}"))),
     }
-}
-
-/// Whether `path` names a zip file, which Open treats as a project archive.
-fn is_archive(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
 /// `path` with the bundle extension, added if it has another or none.
@@ -215,7 +219,10 @@ fn refusal(path: &Path, error: &anyhow::Error) -> String {
         );
         return format!("Cannot open {name} because it is open in another process.");
     }
-    format!("{error:#}")
+    error
+        .chain()
+        .find_map(|cause| project::advice(cause.downcast_ref()?))
+        .unwrap_or_else(|| format!("{error:#}"))
 }
 
 /// The first of `Untitled.debussy`, `Untitled 2.debussy`, `Untitled 3.debussy` and so on not
@@ -232,7 +239,9 @@ fn next_untitled(dir: &Path) -> PathBuf {
 
 impl Launcher for AppLauncher {
     fn pick_new(&mut self) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new()
+        let mut dialog = self
+            .dialogs
+            .file()
             .set_title("New project")
             .add_filter("Debussy project", &[EXTENSION]);
         let mut name = format!("Untitled.{EXTENSION}");
@@ -248,15 +257,29 @@ impl Launcher for AppLauncher {
         dialog.set_file_name(name).save_file().map(with_extension)
     }
 
-    fn pick_open(&mut self) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title("Open project");
+    fn pick_open(&mut self, browse: Browse) -> Option<PathBuf> {
+        let mut dialog = self.dialogs.file().set_title("Open project");
         if let Some(dir) = self.projects_dir.as_ref().filter(|d| d.is_dir()) {
             dialog = dialog.set_directory(dir);
         }
-        // A project is a package (ADR-0131), which the open panel picks as a file.
-        dialog
-            .add_filter("Debussy project or archive", &[EXTENSION, "zip"])
-            .pick_file()
+        match browse {
+            // A package (ADR-0131), which the open panel picks as a file.
+            Browse::Project => dialog
+                .add_filter("Debussy project or archive", &[EXTENSION, "zip"])
+                .pick_file(),
+            Browse::Folder => dialog.pick_folder(),
+            Browse::Archive => dialog
+                .add_filter("Debussy project archive", &["zip"])
+                .pick_file(),
+        }
+    }
+
+    fn projects_are_folders(&self) -> bool {
+        documents::PROJECTS_ARE_FOLDERS
+    }
+
+    fn on_window(&mut self) -> Option<OnWindow> {
+        self.dialogs.on_window()
     }
 
     fn projects(&mut self) -> Vec<ProjectEntry> {
@@ -267,6 +290,10 @@ impl Launcher for AppLauncher {
         self.projects_dir.clone()
     }
 
+    fn home_dir(&self) -> Option<PathBuf> {
+        self.home_dir.clone()
+    }
+
     fn prepare(&mut self, path: &Path, create: Option<u32>) -> Result<Start, String> {
         self.load(path, create).map_err(|e| refusal(path, &e))
     }
@@ -275,14 +302,6 @@ impl Launcher for AppLauncher {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_is_archive_matches_zip_extension_only() {
-        assert!(is_archive(Path::new("/a/Song.debussy.zip")));
-        assert!(is_archive(Path::new("/a/Song.ZIP")));
-        assert!(!is_archive(Path::new("/a/Song.debussy")));
-        assert!(!is_archive(Path::new("/a/zip")));
-    }
 
     #[test]
     fn test_with_extension_adds_it_only_when_missing() {
@@ -311,6 +330,42 @@ mod tests {
             bail!("created over an existing path");
         };
         assert!(message.contains("already exists"), "{message}");
+        Ok(())
+    }
+
+    /// A folder dialog picks any folder, and where a project is a plain folder the save dialog goes
+    /// into it.
+    #[test]
+    fn test_prepare_refuses_folders_that_are_no_project_and_places_inside_one() -> Result<()> {
+        let dir = temp_dir("launcher-folders")?;
+        let mut launcher = AppLauncher::new(dir.join("settings.json"), None, None);
+        let mut refused = |path: &Path, create| match launcher.prepare(path, create) {
+            Ok(_) => bail!("{} was accepted", path.display()),
+            Err(message) => Ok(message),
+        };
+        let song = dir.join("Song.debussy");
+        drop(Bundle::create(&song, 48_000)?);
+        let audio = song.join("audio");
+
+        assert_eq!(
+            refused(&dir.join("Song.debussy").join("New.debussy"), Some(48_000))?,
+            "Nothing can be saved inside the project Song. Choose a place outside it."
+        );
+        assert!(refused(&audio.join("New.debussy"), Some(48_000))?.contains("project Song"));
+        assert!(refused(&song, Some(48_000))?.contains("already exists"));
+
+        assert_eq!(
+            refused(&audio, None)?,
+            "audio is a part of the project Song. Choose Song.debussy instead."
+        );
+        let other = dir.join("Samples");
+        std::fs::create_dir_all(&other)?;
+        std::fs::write(other.join("kick.tmp"), b"kept")?;
+        assert_eq!(
+            refused(&other, None)?,
+            "Samples is not a Debussy project. A project is a folder such as Song.debussy."
+        );
+        assert_eq!(std::fs::read_dir(&other)?.count(), 1, "nothing is touched");
         Ok(())
     }
 

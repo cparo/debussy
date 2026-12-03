@@ -61,6 +61,17 @@ pub enum Error {
     /// A bundle already exists where a new one was to be made.
     #[error("{0} already exists")]
     Exists(PathBuf),
+    /// There is no `project.json` at the path, so it is not a project bundle.
+    #[error("{0} is not a Debussy project")]
+    NotAProject(PathBuf),
+    /// A new file or bundle was to be made inside a project bundle.
+    #[error("{path} is inside a project")]
+    Inside {
+        /// Where it was to be made.
+        path: PathBuf,
+        /// The bundle, as a canonical path, whose name alone is fit to show.
+        bundle: PathBuf,
+    },
     /// Another process has the bundle open (`docs/architecture/project.md` "Project bundle").
     #[error("{0} is open in another Debussy process")]
     Locked(PathBuf),

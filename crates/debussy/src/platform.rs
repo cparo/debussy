@@ -4,13 +4,13 @@
 
 #[cfg(target_os = "macos")]
 pub use macos_platform::{
-    MacCodecs as SystemCodecs, MacDevices as SystemDevices, MacMidi as SystemMidi, documents,
-    folders,
+    MacCodecs as SystemCodecs, MacDevices as SystemDevices, MacMidi as SystemMidi, console,
+    documents, folders,
 };
 #[cfg(target_os = "windows")]
 pub use windows_platform::{
     WindowsCodecs as SystemCodecs, WindowsDevices as SystemDevices, WindowsMidi as SystemMidi,
-    documents, folders,
+    console, documents, folders,
 };
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

@@ -22,6 +22,7 @@ use crate::click::Click;
 use crate::curve_edit::{self, Side};
 use crate::curve_lane::Grab;
 use crate::export_dialog::{ExportDialog, ExportSettings, Key};
+use crate::launcher::Browse;
 use crate::menu::Menu;
 use crate::mixer_strip::MixerFocus;
 use crate::node_dialog::{Command, Context, DialogFocus, DialogMessage, NodeDialog};
@@ -301,9 +302,9 @@ pub enum Message {
     /// Open this project, asked for from outside the window, such as by the Finder; the
     /// window's shell handles it.
     OpenDocument(PathBuf),
-    /// Choose a project anywhere through a folder dialog, and switch to it; the window's shell
+    /// Choose a project anywhere through a dialog for this, and switch to it; the window's shell
     /// handles it.
-    BrowseProjects,
+    BrowseProjects(Browse),
     /// Close the Open browser; the window's shell handles it.
     CancelOpen,
     /// Undo the latest step.
@@ -1265,7 +1266,7 @@ impl App {
             | Message::OpenProject
             | Message::OpenListed(_)
             | Message::OpenDocument(_)
-            | Message::BrowseProjects
+            | Message::BrowseProjects(_)
             | Message::CancelOpen => {}
             Message::Scrolled(offset) => self.scrolled = offset,
             Message::Split(share) => self.split = share.clamp(MIN_SPLIT, MAX_SPLIT),

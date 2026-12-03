@@ -33,17 +33,19 @@ use platform_interfaces::{
 use project_model::{MAX_ZONES, Session, Source, State, TrackId};
 use project_storage::{
     ARCHIVE_SUFFIX, AppSettings, Bundle, ClickSound as SavedClickSound, MAX_MIDI_LATENCY_MS,
-    MAX_MIDI_OUTPUTS, MidiOutSettings, Recording, RecordingStart, Recovery, write_archive,
+    MAX_MIDI_OUTPUTS, MidiOutSettings, Recording, RecordingStart, Recovery, refuse_inside_bundle,
+    write_archive,
 };
 use signal_graph::NodeId;
 use signal_graph::NodeId as GraphNodeId;
 use wav_files::WavReader;
 
 use crate::audio::AudioOutput;
+use crate::dialogs::Dialogs;
 use crate::export_settings;
 use crate::midi_out::{self, MidiOuts};
 use crate::platform::SystemCodecs;
-use crate::project::{build_waveform_caches_for, export_state, waveform_cache};
+use crate::project::{advice, build_waveform_caches_for, export_state, waveform_cache};
 
 /// The bundled sound a remembered click sound names.
 fn click_sound(saved: SavedClickSound) -> ClickSound {
@@ -133,6 +135,9 @@ pub struct AppServices {
     midi_changed: Arc<AtomicBool>,
     /// Each armed MIDI track's open input.
     midi_open: BTreeMap<TrackId, Box<dyn MidiInput>>,
+    /// Why the MIDI endpoints could not be listed, until the interface has said so.
+    midi_error: Option<String>,
+    dialogs: Dialogs,
 }
 
 /// A spectrogram calculator with a frame's samples and levels.
@@ -144,7 +149,7 @@ struct SpectrogramScratch {
 
 impl AppServices {
     /// Services over the open `bundle`, playing through `audio`, with the app settings at
-    /// `settings_path`, and MIDI input from `midi` if given.
+    /// `settings_path`, MIDI from `midi` if given, and file dialogs from `dialogs`.
     pub fn new(
         bundle: Bundle,
         audio: AudioOutput,
@@ -152,6 +157,7 @@ impl AppServices {
         settings_path: PathBuf,
         lame: Option<Lame>,
         midi: Option<Box<dyn MidiDevices>>,
+        dialogs: Dialogs,
     ) -> Self {
         let midi: Option<Arc<dyn MidiDevices>> = midi.map(Arc::from);
         let midi_changed = Arc::new(AtomicBool::new(true));
@@ -176,6 +182,27 @@ impl AppServices {
             midi_outs: None,
             midi_changed,
             midi_open: BTreeMap::new(),
+            midi_error: None,
+            dialogs,
+        }
+    }
+
+    /// The online MIDI endpoints in `direction`, as their ids and names; none, with the reason kept
+    /// for the status line, if they cannot be listed.
+    fn midi_endpoints(&mut self, direction: MidiDirection) -> Vec<(String, String)> {
+        let Some(midi) = &self.midi else {
+            return Vec::new();
+        };
+        match midi.endpoints() {
+            Ok(endpoints) => endpoints
+                .into_iter()
+                .filter(|e| e.direction == direction && e.online)
+                .map(|e| (e.id.0, e.name))
+                .collect(),
+            Err(error) => {
+                self.midi_error = Some(format!("The MIDI devices could not be listed: {error}"));
+                Vec::new()
+            }
         }
     }
 
@@ -389,7 +416,9 @@ impl Services for AppServices {
             || "Untitled".to_owned(),
             |s| s.to_string_lossy().into_owned(),
         );
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = self
+            .dialogs
+            .file()
             .set_title("Share/Archive project")
             .set_file_name(format!("{stem}{ARCHIVE_SUFFIX}"))
             .add_filter("Zip archive", &["zip"])
@@ -398,7 +427,8 @@ impl Services for AppServices {
             return Ok(None);
         };
         self.bundle.save(session).map_err(|e| e.to_string())?;
-        write_archive(self.bundle.path(), &path).map_err(|e| format!("Archive failed: {e}"))?;
+        write_archive(self.bundle.path(), &path)
+            .map_err(|e| advice(&e).unwrap_or_else(|| format!("Archive failed: {e}")))?;
         Ok(Some(path.file_name().map_or_else(
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
@@ -406,7 +436,9 @@ impl Services for AppServices {
     }
 
     fn import(&mut self) -> Result<Vec<ImportedTrack>, String> {
-        let Some(paths) = rfd::FileDialog::new()
+        let Some(paths) = self
+            .dialogs
+            .file()
             .set_title("Import audio")
             .add_filter("Audio", &IMPORT_TYPES)
             .pick_files()
@@ -454,7 +486,7 @@ impl Services for AppServices {
 
     fn import_samples(&mut self, kit: bool) -> Result<SampleImport, String> {
         let mut found: Vec<(PathBuf, String)> = if kit {
-            let Some(folder) = rfd::FileDialog::new().set_title("Add kit").pick_folder() else {
+            let Some(folder) = self.dialogs.file().set_title("Add kit").pick_folder() else {
                 return Ok(SampleImport::default());
             };
             let mut files = Vec::new();
@@ -474,7 +506,9 @@ impl Services for AppServices {
                 })
                 .collect()
         } else {
-            let Some(path) = rfd::FileDialog::new()
+            let Some(path) = self
+                .dialogs
+                .file()
                 .set_title("Add sample")
                 .add_filter("Audio", &IMPORT_TYPES)
                 .pick_file()
@@ -567,7 +601,8 @@ impl Services for AppServices {
             ExportKind::Aac => "AAC",
             ExportKind::Mp3 => "MP3",
         };
-        rfd::FileDialog::new()
+        self.dialogs
+            .file()
             .set_title(if settings.mono {
                 "Export mono mix"
             } else {
@@ -584,6 +619,10 @@ impl Services for AppServices {
         path: &Path,
         settings: &ExportSettings,
     ) -> Result<String, String> {
+        // A save dialog can go into a project that the system shows as a plain folder, where an
+        // exported file would be deleted as unused, or replace the project's own audio.
+        refuse_inside_bundle(path)
+            .map_err(|e| advice(&e).unwrap_or_else(|| format!("Export failed: {e}")))?;
         let format = export_settings::to_format(settings);
         export_state(
             &self.bundle,
@@ -643,23 +682,10 @@ impl Services for AppServices {
     }
 
     fn midi_inputs(&mut self) -> Vec<MidiInputChoice> {
-        let Some(midi) = &self.midi else {
-            return Vec::new();
-        };
-        match midi.endpoints() {
-            Ok(endpoints) => endpoints
-                .into_iter()
-                .filter(|e| e.direction == MidiDirection::Input && e.online)
-                .map(|e| MidiInputChoice {
-                    id: e.id.0,
-                    name: e.name,
-                })
-                .collect(),
-            Err(error) => {
-                eprintln!("debussy: listing MIDI inputs: {error}");
-                Vec::new()
-            }
-        }
+        self.midi_endpoints(MidiDirection::Input)
+            .into_iter()
+            .map(|(id, name)| MidiInputChoice { id, name })
+            .collect()
     }
 
     fn midi_inputs_changed(&mut self) -> bool {
@@ -678,6 +704,9 @@ impl Services for AppServices {
     }
 
     fn midi_refusal(&mut self) -> Option<String> {
+        if let Some(error) = self.midi_error.take() {
+            return Some(error);
+        }
         // An input that went away is not told of: it connects again when it returns.
         let refused = self
             .midi_open
@@ -696,23 +725,10 @@ impl Services for AppServices {
     }
 
     fn midi_outputs(&mut self) -> Vec<MidiOutputChoice> {
-        let Some(midi) = &self.midi else {
-            return Vec::new();
-        };
-        match midi.endpoints() {
-            Ok(endpoints) => endpoints
-                .into_iter()
-                .filter(|e| e.direction == MidiDirection::Output && e.online)
-                .map(|e| MidiOutputChoice {
-                    id: e.id.0,
-                    name: e.name,
-                })
-                .collect(),
-            Err(error) => {
-                eprintln!("debussy: listing MIDI outputs: {error}");
-                Vec::new()
-            }
-        }
+        self.midi_endpoints(MidiDirection::Output)
+            .into_iter()
+            .map(|(id, name)| MidiOutputChoice { id, name })
+            .collect()
     }
 
     fn sync_midi_outputs(&mut self, routes: &[MidiOutRoute]) -> Vec<(GraphNodeId, OutProducer)> {

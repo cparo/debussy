@@ -1,4 +1,4 @@
-//! Projects opened from the Finder (`docs/architecture/platform.md` "Documents opened from the
+//! How projects look to the system, and those opened from the Finder (`docs/architecture/platform.md` "Documents opened from the
 //! Finder", ADR-0132).
 
 use std::path::PathBuf;
@@ -7,6 +7,14 @@ use objc2::MainThreadMarker;
 use thiserror::Error;
 
 use crate::sys;
+
+/// Whether the system shows a project as a plain folder, which is opened with a folder dialog and
+/// which every dialog can go into. On macOS it is a package, picked as a file (ADR-0131).
+pub const PROJECTS_ARE_FOLDERS: bool = false;
+
+/// Whether a file dialog needs to be told which window it belongs to, to stay in front of it and
+/// keep it from being used meanwhile.
+pub const DIALOGS_NEED_A_WINDOW: bool = false;
 
 /// Why [`on_open_documents`] could not listen.
 #[derive(Debug, Error, PartialEq, Eq)]

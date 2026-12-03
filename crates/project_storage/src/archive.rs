@@ -14,7 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZIP64_BYTES_THR, ZipArchive, ZipWriter};
 
-use crate::bundle::{AUDIO_DIR, CACHE_DIR, MAX_FILE_BYTES, PROJECT_FILE, VERSIONS_DIR, civil};
+use crate::bundle::{
+    AUDIO_DIR, CACHE_DIR, MAX_FILE_BYTES, PROJECT_FILE, VERSIONS_DIR, civil, refuse_inside_bundle,
+};
 use crate::error::Error;
 use crate::files::Files;
 use crate::names::{MAX_FILE_NAME_BYTES, case_clashes, case_key, cleaned, is_plain_file_name};
@@ -44,8 +46,10 @@ const MAX_NAME_TRIES: u32 = 10_000;
 /// # Errors
 ///
 /// [`Error::Invalid`] if `bundle` is not named `<name>.debussy`, or holds two files whose names
-/// differ only by case, which no archive may; [`Error::Io`], [`Error::Archive`].
+/// differ only by case, which no archive may; [`Error::Inside`] if `dest` is inside a bundle;
+/// [`Error::Io`], [`Error::Archive`].
 pub fn write_archive(bundle: &Path, dest: &Path) -> Result<(), Error> {
+    refuse_inside_bundle(dest)?;
     let top = bundle
         .file_name()
         .and_then(|n| n.to_str())
