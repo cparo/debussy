@@ -74,6 +74,18 @@ built-in speakers and microphone are separate devices; combine them in
 [Audio MIDI Setup](https://support.apple.com/en-ca/guide/audio-midi-setup/ams59f301fda/mac) as an
 aggregate device to record with them.)
 
+On Windows, the device list shows an output together with an input of the same hardware, such as
+**Speakers (Scarlett 2i2 USB) + Analogue 1 + 2**, once for each input it has. A device listed without
+a **+** plays but cannot record. Two settings in Windows must also be right:
+
+- **Sample rate:** an input records only at the rate it is set to in Windows. If that is not the
+  project's, Debussy says both. Change it in the Control Panel, under **Sound > Recording >** the
+  input **> Properties > Advanced**.
+- **Microphone access:** in Settings, under **Privacy & security > Microphone** (on Windows 10,
+  **Privacy > Microphone**), turn it on, also for desktop apps.
+
+After changing either, click **Arm** off and on again. Playback goes on in the meantime.
+
 1. While stopped, click **Arm** on each track to record. The first armed track opens the device's
    inputs; macOS asks for microphone access the first time.
 2. Choose the track's input (**In 1**, or **In 1–2** for a stereo track): the meter beside it

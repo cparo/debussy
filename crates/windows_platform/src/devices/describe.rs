@@ -1,4 +1,4 @@
-//! What an output device offers, worked out from what `cpal` reports. Nothing here needs a device.
+//! What an output or an input offers, worked out from what `cpal` reports. Nothing here needs a device.
 
 use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange};
 use platform_interfaces::{DeviceId, DeviceInfo};
@@ -7,11 +7,19 @@ use platform_interfaces::{DeviceId, DeviceInfo};
 /// nearly every device.
 const USUAL_PERIODS: u32 = 100;
 
+/// The frames a device handles at a time at its own rate, from the format Windows mixes for it.
+///
+/// `cpal` gives the period as the only buffer size. A device that gives a range instead has not said
+/// what its period is.
+pub(super) fn period(mix: &SupportedStreamConfig) -> u32 {
+    match *mix.buffer_size() {
+        SupportedBufferSize::Range { min, max } if min == max && min > 0 => min,
+        _ => (mix.sample_rate() / USUAL_PERIODS).max(1),
+    }
+}
+
 /// An output device's info from the format Windows mixes for it, and the formats it can be opened
 /// with.
-///
-/// `cpal` gives the device's period, at each rate, as the only buffer size. A device that gives a
-/// range instead has not said what its period is.
 pub(super) fn describe(
     id: String,
     name: String,
@@ -20,10 +28,7 @@ pub(super) fn describe(
     is_default: bool,
 ) -> DeviceInfo {
     let native_rate = mix.sample_rate();
-    let period = match *mix.buffer_size() {
-        SupportedBufferSize::Range { min, max } if min == max && min > 0 => min,
-        _ => (native_rate / USUAL_PERIODS).max(1),
-    };
+    let period = period(mix);
     // Each is one rate: `cpal` tries each rate in turn.
     let mut sample_rates: Vec<u32> = formats
         .filter(|f| f.sample_format() == SampleFormat::F32)
@@ -34,11 +39,32 @@ pub(super) fn describe(
     DeviceInfo {
         id: DeviceId(id),
         name,
-        // Recording is #240.
         input_channels: 0,
         output_channels: mix.channels(),
         sample_rates,
         native_rate: Some(native_rate),
+        buffer_frames: (period, period),
+        is_default,
+    }
+}
+
+/// An input's info from the format Windows records it in, the only one it can be opened with: Windows
+/// does not convert inputs. `None` is an input that Windows does not let Debussy read: it is offered as
+/// one channel, so that using it says why it cannot be used.
+pub(super) fn describe_input(
+    id: String,
+    name: String,
+    mix: Option<&SupportedStreamConfig>,
+    is_default: bool,
+) -> DeviceInfo {
+    let period = mix.map_or(0, period);
+    DeviceInfo {
+        id: DeviceId(id),
+        name,
+        input_channels: mix.map_or(1, |m| m.channels()),
+        output_channels: 0,
+        sample_rates: mix.iter().map(|m| m.sample_rate()).collect(),
+        native_rate: mix.map(|m| m.sample_rate()),
         buffer_frames: (period, period),
         is_default,
     }
@@ -89,5 +115,23 @@ mod tests {
             SupportedStreamConfig::new(2, 48_000, SupportedBufferSize::Unknown, SampleFormat::F32);
         let info = describe("a".into(), "b".into(), &mix, std::iter::empty(), false);
         assert!(info.sample_rates.is_empty() && !info.is_default);
+    }
+
+    #[test]
+    fn test_describe_input_offers_only_the_rate_windows_records_at() {
+        let buffer = SupportedBufferSize::Range { min: 441, max: 441 };
+        let mix = SupportedStreamConfig::new(4, 44_100, buffer, SampleFormat::F32);
+        let info = describe_input("wasapi:in".into(), "Line".into(), Some(&mix), true);
+        assert_eq!((info.input_channels, info.output_channels), (4, 0));
+        assert_eq!(info.sample_rates, [44_100]);
+        assert_eq!(info.buffer_frames, (441, 441));
+        assert_eq!(info.native_rate, Some(44_100));
+    }
+
+    #[test]
+    fn test_describe_input_offers_one_that_windows_does_not_let_be_read() {
+        let info = describe_input("wasapi:in".into(), "Mic".into(), None, false);
+        assert_eq!((info.input_channels, info.output_channels), (1, 0));
+        assert!(info.sample_rates.is_empty() && info.native_rate.is_none());
     }
 }

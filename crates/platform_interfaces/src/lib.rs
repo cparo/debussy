@@ -32,8 +32,8 @@ pub use codec::{
     AacEncoding, CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, FlacDepth, SourceInfo,
 };
 pub use device::{
-    AudioCallback, AudioDevices, AudioStream, Buffers, DeviceId, DeviceInfo, Latency, StreamConfig,
-    fill_in_blocks,
+    AudioCallback, AudioDevices, AudioStream, BlockInput, Buffers, DeviceId, DeviceInfo, Latency,
+    StreamConfig, fill_in_blocks, take_in_blocks,
 };
 pub use error::Error;
 pub use midi::TimedMessage;

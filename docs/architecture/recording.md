@@ -37,6 +37,8 @@ level (−24 to +6 dB, default 0) are per-machine settings (see `docs/architectu
 
 Recorded audio is placed on the timeline shifted by the input and output devices' reported
 latencies, so that a take lines up with the playback the performer heard ([ADR-0022](../adrs/0022-the-engine-compensates-recording-and-effect.md)).
+The sum of the two must stay the same for as long as a stream runs, as it is read once, when recording
+starts; on Windows, see [Windows audio input](platform.md#windows-audio-input).
 
 ## Capture
 

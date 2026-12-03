@@ -67,4 +67,8 @@ note number, and baked piecewise-linear tables, without coincident anchors or su
 ([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)), and flushing decayed
 values: replacing a sample below a fixed threshold with 0 in recursive state, node inputs and stored
 audio, without added noise or offset, processor flush modes or silence detection
-([ADR-0196](../adrs/0196-decayed-state-is-flushed-to-zero-in-the-dsp-code.md)).
+([ADR-0196](../adrs/0196-decayed-state-is-flushed-to-zero-in-the-dsp-code.md)), and input
+alignment: the capture time of a recorded frame from its packet's device timestamp and the frames since,
+gaps measured in each stream's own timestamps, silence for missing input and discarding of late input,
+without smoothed timestamps, drift correction, test signals or comparison of recorded sound
+([ADR-0208](../adrs/0208-recorded-input-is-kept-in-line-by-counting-frames.md)).

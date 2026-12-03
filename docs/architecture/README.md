@@ -115,6 +115,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Folders](platform.md#folders)
   - [Audio device I/O](platform.md#audio-device-io)
   - [Windows audio output](platform.md#windows-audio-output)
+  - [Windows audio input](platform.md#windows-audio-input)
   - [MIDI devices](platform.md#midi-devices)
   - [App bundle](platform.md#app-bundle)
   - [Releases](platform.md#releases)

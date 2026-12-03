@@ -17,6 +17,9 @@ pub enum Error {
     /// The device cannot run this configuration.
     #[error("the device does not support {0}")]
     UnsupportedConfig(String),
+    /// The system does not let the app use the device; the message says what the user can change.
+    #[error("{0}")]
+    NotAllowed(String),
     /// A running stream stopped, for example because its device was unplugged.
     #[error("the audio stream stopped: {0}")]
     StreamStopped(String),

@@ -13,6 +13,8 @@
 //!   crate's only `unsafe` code (ADR-0028).
 //! - `ring`: [`SampleRing`], a ring of samples two threads share by reference, pushed and popped in
 //!   slices.
+//! - `capture`: [`capture_ring`], a sample ring that keeps recorded input lined up with playback when
+//!   the two come from separate callbacks.
 //! - `error`: [`Error`].
 //!
 //! # Handing blocks between threads
@@ -25,12 +27,14 @@
 #![deny(unsafe_code)]
 
 mod block;
+mod capture;
 mod error;
 mod pool;
 pub mod queue;
 mod ring;
 
 pub use block::{Block, Layout, MAX_FRAMES, MIN_FRAMES};
+pub use capture::{CaptureFormat, CaptureReader, CaptureWriter, capture_ring};
 pub use error::Error;
 pub use pool::BlockPool;
 pub use queue::{Consumer, Producer};

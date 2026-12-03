@@ -229,4 +229,8 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0203](0203-windows-audio-threads-register-with-mmcss-once-on.md) | Windows audio threads register with MMCSS once, on their first callback | Accepted | [Windows audio output](../architecture/platform.md#windows-audio-output) |
 | [ADR-0204](0204-a-windows-stream-that-was-not-chosen-stops-when.md) | A Windows stream that was not chosen stops when the default output changes, and cpal's panics are contained | Accepted | [Windows audio output](../architecture/platform.md#windows-audio-output) |
 | [ADR-0205](0205-windows-audio-and-midi-share-the-performance.md) | Windows audio and MIDI share the performance counter in 100 ns units, and a device states its own rate | Accepted | [Audio device I/O](../architecture/platform.md#audio-device-io) |
+| [ADR-0206](0206-windows-offers-one-device-for-each-output-and.md) | Windows offers one device for each output and input of the same hardware | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
+| [ADR-0207](0207-endpoints-are-paired-by-container-and-adapter-name.md) | Endpoints are paired by container and adapter name, and a saved device is found by its output | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
+| [ADR-0208](0208-recorded-input-is-kept-in-line-by-counting-frames.md) | Recorded input is kept in line by counting frames and device timestamps | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
+| [ADR-0209](0209-a-windows-input-that-cannot-be-used-leaves.md) | A Windows input that cannot be used leaves playback running | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
 

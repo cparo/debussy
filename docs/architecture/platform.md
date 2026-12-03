@@ -7,8 +7,8 @@ Debussy supports macOS on Apple silicon, and Windows on x86-64 from Windows 10 v
 and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-supports-windows-10-22h2-and-later-on-x86.md)).
 
 Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
-below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, audio
-devices have outputs only, and MIDI devices report that they are not available.
+below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, MIDI
+devices report that they are not available.
 
 ## Compressed audio codecs
 
@@ -74,7 +74,7 @@ opened with reaches the audio callback in blocks no larger than that one
 
 Outputs go through `cpal`'s WASAPI host, always in shared mode. A stream runs at the device's own
 period, about 10 ms, at any rate: that period is the buffer size listed, asked for and reported.
-Input channels are not offered. A project at another rate than the device's is converted by Windows'
+A project at another rate than the device's is converted by Windows'
 resampler, and the app says so on the status line and in the device menu. Recording at another rate
 than the input's own must be refused, naming both rates and the Windows setting to change
 ([ADR-0202](../adrs/0202-windows-audio-runs-in-shared-mode-at-its-own.md)).
@@ -92,6 +92,30 @@ the default output, and not because the user chose it, is lost too when another 
 default. A panic in `cpal` while listing or opening devices is an error, and leaves out a device that
 was being read; `windows_platform` does not compile with `panic = "abort"`
 ([ADR-0204](../adrs/0204-a-windows-stream-that-was-not-chosen-stops-when.md)).
+
+## Windows audio input
+
+An output and an input are offered as one device when they have the same container id and the same
+adapter name, one entry for each such pair; any other output or input is offered alone
+([ADR-0206](../adrs/0206-windows-offers-one-device-for-each-output-and.md)). An entry's id is the
+output's id, `+`, and the input's id. Its rates, its period and whether it is the default are the
+output's. A saved id means the entry that has it, or else the first with the same output
+([ADR-0207](../adrs/0207-endpoints-are-paired-by-container-and-adapter-name.md)).
+
+A device records only at the rate its input is set to in Windows. The input and output streams are
+joined by `audio_buffers::capture_ring`. The input latency is the output callback's time minus the
+device's capture time of the first frame read. From when reading begins, that frame's distance from the
+playback must stay the same whatever either stream misses: missing input is silence, and input that
+came late, or during a pause in the output, is discarded. Timestamps must not be averaged or smoothed,
+nothing is resampled, and latency is not measured from recorded sound. Only if input keeps falling
+short, or piling up, is the place to read from chosen again
+([ADR-0208](../adrs/0208-recorded-input-is-kept-in-line-by-counting-frames.md)).
+
+Opening a device with its inputs returns once input is being read, or fails after 2 s. An input that gives
+nothing for 500 ms of playback stops the stream. If only the inputs cannot be opened, the device is
+opened without them and the status line says why, naming the Windows setting when that is microphone
+access or the input's rate. The input is opened by its id, never as the default input
+([ADR-0209](../adrs/0209-a-windows-input-that-cannot-be-used-leaves.md)).
 
 ## MIDI devices
 
