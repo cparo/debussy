@@ -1,0 +1,502 @@
+//! What decaying tails cost: block times of every effect and instrument, of a feedback loop and
+//! of a heavy project, while their state decays through the subnormal floats, against the same
+//! rig playing a signal (`docs/architecture/engine.md` "Real-time thread").
+//!
+//! Timings are only printed, never asserted on, and are ignored in an ordinary run. Print them
+//! with:
+//!
+//! ```text
+//! cargo test --release -p engine_bridge --test subnormals -- --ignored --nocapture --test-threads 1
+//! ```
+//!
+//! A tail from full scale takes from seconds to minutes to reach the subnormals, so a tail here
+//! starts from a signal already close to them: every effect but the amplifier and the dynamics
+//! gain is linear, so the tail is the same one, entered later.
+
+use std::error::Error as StdError;
+use std::hint::black_box;
+use std::sync::Arc;
+use std::time::Instant;
+
+use audio_buffers::Layout;
+use audio_effects::{Bus, EFFECTS, Mixer, effect, parameter_name, presets};
+use instruments::{Playback, Zone, instrument, sampler};
+use signal_graph::{Config, Event, Graph, Message, Node, NodeId, Runner};
+
+type TestResult = Result<(), Box<dyn StdError>>;
+
+/// Parameter names and the values they are set to.
+type Settings = &'static [(&'static str, f32)];
+
+/// Makes a node, or `None` if this build cannot.
+type Build = fn() -> Option<Box<dyn Node>>;
+
+const RATE: u32 = 48_000;
+
+/// The WASAPI shared-mode period at 48 kHz: 10 ms.
+const BLOCK: usize = 480;
+
+/// Blocks timed together: 100 ms.
+const CHUNK: usize = 10;
+
+/// How many times each rig is run; each chunk keeps its fastest run, which drops what other
+/// programs on the machine cost.
+const REPEATS: usize = 5;
+
+/// A level whose tail soon enters the subnormals, whose largest is about 1.2e-38.
+const NEAR_SUBNORMAL: f32 = 1e-36;
+
+/// A level at which the signal is itself subnormal, as an imported 32-bit float WAV can be.
+const SUBNORMAL: f32 = 1e-40;
+
+/// A deterministic noise in −0.5..0.5.
+fn noise(frame: usize) -> f32 {
+    let x = (frame as u32).wrapping_mul(2_654_435_761).rotate_left(13) ^ 0x9E37_79B9;
+    (x as f32 / u32::MAX as f32) - 0.5
+}
+
+/// A committed graph with its audio and event sources, and a stereo sink.
+struct Rig {
+    _graph: Graph,
+    runner: Runner,
+    sources: Vec<NodeId>,
+    event_sources: Vec<NodeId>,
+    sink: NodeId,
+    frame: usize,
+}
+
+impl Rig {
+    /// One block of noise at `level` from every source, with `events` at its start.
+    fn block(&mut self, level: f32, events: &[Message]) -> TestResult {
+        self.runner.begin_block(BLOCK)?;
+        for &id in &self.sources {
+            let source = self.runner.source_mut(id).ok_or("no source")?;
+            for channel in 0..source.channels() {
+                let samples = source.channel_mut(channel).ok_or("no channel")?;
+                for (offset, sample) in samples.iter_mut().enumerate() {
+                    *sample = level * noise(self.frame + offset + 7919 * channel);
+                }
+            }
+        }
+        for &id in &self.event_sources {
+            let buffer = self.runner.event_source_mut(id).ok_or("no event source")?;
+            for &message in events {
+                buffer.push(Event { frame: 0, message });
+            }
+        }
+        self.frame += BLOCK;
+        Ok(())
+    }
+
+    /// Runs `chunks` chunks of noise at `level` and returns the time of each, in ns per frame.
+    /// Only the graph is timed, not the making of the noise.
+    fn time(&mut self, chunks: usize, level: f32) -> Result<Vec<f64>, Box<dyn StdError>> {
+        let mut times = Vec::with_capacity(chunks);
+        for _ in 0..chunks {
+            let mut nanos = 0;
+            for _ in 0..CHUNK {
+                self.block(level, &[])?;
+                let start = Instant::now();
+                self.runner.process();
+                nanos += start.elapsed().as_nanos();
+                black_box(self.runner.sink(self.sink));
+            }
+            times.push(nanos as f64 / (CHUNK * BLOCK) as f64);
+        }
+        Ok(times)
+    }
+
+    /// Runs one block with `events` at its start, untimed.
+    fn send(&mut self, level: f32, events: &[Message]) -> TestResult {
+        self.block(level, events)?;
+        self.runner.process();
+        Ok(())
+    }
+}
+
+/// `node` with each `(name, value)` set.
+fn with(
+    node: Option<Box<dyn Node>>,
+    settings: &[(&str, f32)],
+) -> Result<Box<dyn Node>, Box<dyn StdError>> {
+    let node = node.ok_or("no such node")?;
+    for &(name, value) in settings {
+        node.parameters()
+            .iter()
+            .find(|p| p.info().name == name)
+            .ok_or_else(|| format!("no parameter {name}"))?
+            .set(value);
+    }
+    Ok(node)
+}
+
+/// A stereo source through `node` to a stereo sink.
+fn through(node: Box<dyn Node>) -> Result<Rig, Box<dyn StdError>> {
+    let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
+    let node = graph.add_node(node);
+    let source = graph.add_source(Layout::Stereo);
+    let sink = graph.add_sink(Layout::Stereo);
+    graph.connect(source, 0, node, 0)?;
+    graph.connect(node, 0, sink, 0)?;
+    graph.commit()?;
+    Ok(Rig {
+        _graph: graph,
+        runner,
+        sources: vec![source],
+        event_sources: Vec::new(),
+        sink,
+        frame: 0,
+    })
+}
+
+/// An event source into `node` to a stereo sink.
+fn played(node: Box<dyn Node>) -> Result<Rig, Box<dyn StdError>> {
+    let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
+    let node = graph.add_node(node);
+    let source = graph.add_event_source();
+    let sink = graph.add_sink(Layout::Stereo);
+    graph.connect(source, 0, node, 0)?;
+    graph.connect(node, 0, sink, 0)?;
+    graph.commit()?;
+    Ok(Rig {
+        _graph: graph,
+        runner,
+        sources: Vec::new(),
+        event_sources: vec![source],
+        sink,
+        frame: 0,
+    })
+}
+
+/// A patched feedback loop: a bus, a 10 ms feedback delay, and a mixer channel at −6 dB back into
+/// the bus.
+fn feedback_loop() -> Result<Rig, Box<dyn StdError>> {
+    let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
+    let source = graph.add_source(Layout::Stereo);
+    let bus = graph.add_node(Box::new(Bus::new(Layout::Stereo)));
+    let delay = graph.add_feedback_delay(Layout::Stereo, 0.01)?;
+    let gain = parameter_name(0, audio_effects::Control::Gain);
+    let mixer = graph.add_node(with(Some(Box::new(Mixer::new(1)?)), &[(&gain, -6.0)])?);
+    let sink = graph.add_sink(Layout::Stereo);
+    graph.connect(source, 0, bus, 0)?;
+    graph.connect(bus, 0, delay, 0)?;
+    graph.connect(delay, 0, mixer, 0)?;
+    graph.connect(mixer, 0, bus, 0)?;
+    graph.connect(bus, 0, sink, 0)?;
+    graph.commit()?;
+    Ok(Rig {
+        _graph: graph,
+        runner,
+        sources: vec![source],
+        event_sources: Vec::new(),
+        sink,
+        frame: 0,
+    })
+}
+
+/// An equaliser with every stage on, its low bands narrow so they ring long.
+const FULL_EQ: Settings = &[
+    ("high-pass enabled", 1.0),
+    ("high-pass cutoff", 30.0),
+    ("high-pass order", 4.0),
+    ("band 1 enabled", 1.0),
+    ("band 1 gain", 6.0),
+    ("band 2 enabled", 1.0),
+    ("band 2 gain", -6.0),
+    ("band 3 enabled", 1.0),
+    ("band 3 gain", 3.0),
+    ("band 4 enabled", 1.0),
+    ("band 4 gain", -3.0),
+    ("low-pass enabled", 1.0),
+    ("low-pass order", 4.0),
+];
+
+/// A heavy project: 32 stereo tracks, each through a full equaliser and a compressor into one
+/// mixer, with a room, a plate, a delay, a chorus, a flanger and an amplifier after it in
+/// parallel.
+fn heavy_project() -> Result<Rig, Box<dyn StdError>> {
+    const TRACKS: usize = 32;
+    let (mut graph, runner) = Graph::new(Config::new(RATE, BLOCK))?;
+    let mixer = graph.add_node(Box::new(Mixer::new(TRACKS)?));
+    let mut sources = Vec::new();
+    for track in 0..TRACKS {
+        let source = graph.add_source(Layout::Stereo);
+        let eq = graph.add_node(with(effect("parametric-eq"), FULL_EQ)?);
+        let dynamics = graph.add_node(with(effect("dynamics"), &[])?);
+        graph.connect(source, 0, eq, 0)?;
+        graph.connect(eq, 0, dynamics, 0)?;
+        graph.connect(dynamics, 0, mixer, track)?;
+        sources.push(source);
+    }
+    let sink = graph.add_sink(Layout::Stereo);
+    graph.connect(mixer, 0, sink, 0)?;
+    for (kind, settings) in [
+        ("reverb", &[][..]),
+        ("reverb", &[("algorithm", 1.0)]),
+        ("delay", &[("time", 100.0), ("low-pass enabled", 1.0)]),
+        ("chorus", &[]),
+        ("flanger", &[]),
+        ("amplifier", &[("oversampling", 1.0)]),
+    ] {
+        let node = graph.add_node(with(effect(kind), settings)?);
+        graph.connect(mixer, 0, node, 0)?;
+        graph.connect(node, 0, sink, 0)?;
+    }
+    graph.commit()?;
+    Ok(Rig {
+        _graph: graph,
+        runner,
+        sources,
+        event_sources: Vec::new(),
+        sink,
+        frame: 0,
+    })
+}
+
+fn median(times: &[f64]) -> f64 {
+    let mut sorted = times.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted.get(sorted.len() / 2).copied().unwrap_or(f64::NAN)
+}
+
+/// Keeps the faster of each pair of chunks.
+fn keep_fastest(best: &mut Vec<f64>, run: Vec<f64>) {
+    if best.is_empty() {
+        *best = run;
+    } else {
+        best.iter_mut().zip(run).for_each(|(b, r)| *b = b.min(r));
+    }
+}
+
+/// The chunks of one case, each the fastest of [`REPEATS`] runs.
+#[derive(Default)]
+struct Timings {
+    signal: Vec<f64>,
+    zeros: Vec<f64>,
+    tail: Vec<f64>,
+    subnormal: Vec<f64>,
+}
+
+impl Timings {
+    /// Prints one row: ns per frame with a signal, and every other state against that. The tail is
+    /// given at its slowest chunk and at its last.
+    fn print(&self, label: &str) {
+        let signal = median(&self.signal);
+        let ratio = |ns: f64| {
+            if ns.is_nan() {
+                "-".to_owned()
+            } else {
+                format!("{:.2}", ns / signal)
+            }
+        };
+        println!(
+            "| {label} | {signal:.1} | {} | {} | {} | {} |",
+            ratio(median(&self.zeros)),
+            ratio(self.tail.iter().copied().fold(f64::NAN, f64::max)),
+            ratio(self.tail.last().copied().unwrap_or(f64::NAN)),
+            ratio(median(&self.subnormal)),
+        );
+    }
+}
+
+fn print_header(title: &str) {
+    println!("\n{title} ({BLOCK} frames at {RATE} Hz; ratios are to the signal's time)");
+    println!("| rig | signal, ns/frame | zeros | tail, slowest | tail, last | subnormal input |");
+    println!("|---|---|---|---|---|---|");
+}
+
+/// Times the rig `build` makes with a signal, with zeros from rest, with `tail_seconds` of silence
+/// after noise at `near`, and with subnormal noise.
+fn time_audio(
+    build: &dyn Fn() -> Result<Rig, Box<dyn StdError>>,
+    near: f32,
+    tail_seconds: usize,
+) -> Result<Timings, Box<dyn StdError>> {
+    let mut timings = Timings::default();
+    for _ in 0..REPEATS {
+        keep_fastest(&mut timings.signal, build()?.time(10, 1.0)?);
+        keep_fastest(&mut timings.zeros, build()?.time(10, 0.0)?);
+        let mut rig = build()?;
+        rig.time(5, near)?;
+        keep_fastest(&mut timings.tail, rig.time(10 * tail_seconds, 0.0)?);
+        let mut rig = build()?;
+        rig.time(5, SUBNORMAL)?;
+        keep_fastest(&mut timings.subnormal, rig.time(10, SUBNORMAL)?);
+    }
+    Ok(timings)
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_effects() -> TestResult {
+    print_header("Effects");
+    let mut cases: Vec<(String, &str, Settings)> = Vec::new();
+    for kind in EFFECTS {
+        cases.push((kind.name.to_owned(), kind.id, &[]));
+        for preset in presets(kind.id).filter(|p| !p.values.is_empty()) {
+            let label = format!("{}: {}", kind.name, preset.name);
+            cases.push((label, kind.id, preset.values));
+        }
+    }
+    let more: [(&str, &str, Settings); 8] = [
+        ("Equalizer: every stage", "parametric-eq", FULL_EQ),
+        ("Reverb: plate", "reverb", &[("algorithm", 1.0)]),
+        ("Reverb: room, 0.2 s", "reverb", &[("decay", 0.2)]),
+        (
+            "Reverb: plate, 0.2 s",
+            "reverb",
+            &[("algorithm", 1.0), ("decay", 0.2)],
+        ),
+        ("Delay: 10 ms", "delay", &[("time", 10.0)]),
+        (
+            "Delay: 10 ms, low-pass",
+            "delay",
+            &[
+                ("time", 10.0),
+                ("feedback", 80.0),
+                ("low-pass enabled", 1.0),
+                ("low-pass", 2_000.0),
+            ],
+        ),
+        (
+            "Dynamics: expander, RMS",
+            "dynamics",
+            &[("ratio below", 2.0), ("detector", 1.0)],
+        ),
+        (
+            "Amplifier: hard, 4x",
+            "amplifier",
+            &[("drive", 12.0), ("oversampling", 2.0)],
+        ),
+    ];
+    cases.extend(
+        more.into_iter()
+            .map(|(label, kind, settings)| (label.to_owned(), kind, settings)),
+    );
+    for (label, kind, settings) in &cases {
+        // An RMS detector holds the square of its input.
+        let rms = settings.contains(&("detector", 1.0));
+        let near = if rms { 1e-18 } else { NEAR_SUBNORMAL };
+        time_audio(&|| through(with(effect(kind), settings)?), near, 10)?.print(label);
+    }
+    time_audio(&feedback_loop, NEAR_SUBNORMAL, 10)?.print("Patched feedback loop, 10 ms, -6 dB");
+    Ok(())
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_tails_from_full_scale() -> TestResult {
+    print_header("Tails from full scale, without the shortcut");
+    for (label, kind, settings) in [
+        ("Reverb: room, 0.2 s", "reverb", &[("decay", 0.2)][..]),
+        (
+            "Delay: 10 ms, low-pass",
+            "delay",
+            &[
+                ("time", 10.0),
+                ("feedback", 80.0),
+                ("low-pass enabled", 1.0),
+                ("low-pass", 2_000.0),
+            ],
+        ),
+        ("Equalizer: every stage", "parametric-eq", FULL_EQ),
+        ("Flanger", "flanger", &[]),
+        ("Dynamics", "dynamics", &[]),
+    ] {
+        time_audio(&|| through(with(effect(kind), settings)?), 1.0, 20)?.print(label);
+    }
+    Ok(())
+}
+
+/// A sampler playing a 4-second noise at `level` on every key.
+fn noise_sampler(level: f32) -> Option<Box<dyn Node>> {
+    let samples: Vec<f32> = (0..4 * RATE as usize).map(|i| level * noise(i)).collect();
+    sampler(Arc::from([Zone {
+        low: 0,
+        high: 127,
+        root: 60,
+        playback: Playback::Gated,
+        choke: None,
+        tune: 0,
+        left: Arc::from(samples),
+        right: None,
+    }]))
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_instruments() -> TestResult {
+    print_header("Instruments: eight notes held, then released");
+    let chord = |velocity| {
+        (0..8)
+            .map(|i| Message::note_on(0, 40 + 5 * i, velocity))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("bad note")
+    };
+    let release = (0..8)
+        .map(|i| Message::note_off(0, 40 + 5 * i, 0))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("bad note")?;
+    let cases: [(&str, Build); 4] = [
+        ("FM Synth", || instrument("fm")),
+        ("Subtractive Synth", || instrument("synth")),
+        ("Sampler", || noise_sampler(1.0)),
+        ("Sampler, subnormal sample", || noise_sampler(SUBNORMAL)),
+    ];
+    for (label, build) in cases {
+        let mut timings = Timings::default();
+        for _ in 0..REPEATS {
+            // The signal is always a sampler's ordinary sample, so the ratio shows the slowdown.
+            let mut rig = played(match label {
+                "Sampler, subnormal sample" => with(noise_sampler(1.0), &[])?,
+                _ => with(build(), &[])?,
+            })?;
+            rig.send(0.0, &chord(100)?)?;
+            keep_fastest(&mut timings.signal, rig.time(10, 0.0)?);
+            let mut rig = played(with(build(), &[])?)?;
+            keep_fastest(&mut timings.zeros, rig.time(10, 0.0)?);
+            rig.send(0.0, &chord(1)?)?;
+            keep_fastest(&mut timings.subnormal, rig.time(10, 0.0)?);
+            rig.send(0.0, &release)?;
+            keep_fastest(&mut timings.tail, rig.time(50, 0.0)?);
+        }
+        timings.print(label);
+    }
+    println!("(\"subnormal input\" here is the chord held at velocity 1)");
+
+    print_header("Subtractive Synth: a held chord whose oscillator levels are turned down to 0");
+    for order in [1.0, 2.0, 3.0, 4.0] {
+        let mut timings = Timings::default();
+        for _ in 0..REPEATS {
+            let node = with(instrument("synth"), &[("filter order", order)])?;
+            let levels: Vec<_> = node
+                .parameters()
+                .into_iter()
+                .filter(|p| p.info().name.starts_with("osc") && p.info().name.ends_with("level"))
+                .collect();
+            let mut rig = played(node)?;
+            rig.send(0.0, &chord(100)?)?;
+            keep_fastest(&mut timings.signal, rig.time(10, 0.0)?);
+            levels.iter().for_each(|p| p.set(0.0));
+            keep_fastest(&mut timings.tail, rig.time(60, 0.0)?);
+        }
+        timings.print(&format!("filter order {order}"));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_heavy_project() -> TestResult {
+    print_header("A heavy project: 32 tracks of equaliser and compressor, six effects");
+    let timings = time_audio(&heavy_project, NEAR_SUBNORMAL, 12)?;
+    timings.print("Heavy project");
+    let budget = 1e9 / f64::from(RATE);
+    let share = |ns: f64| 100.0 * ns / budget;
+    println!(
+        "Share of real time: signal {:.1} %, tail at its slowest {:.1} %",
+        share(median(&timings.signal)),
+        share(timings.tail.iter().copied().fold(f64::NAN, f64::max)),
+    );
+    Ok(())
+}
