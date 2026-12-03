@@ -13,23 +13,30 @@
 //! starts from a signal already close to them: every effect but the amplifier and the dynamics
 //! gain is linear, so the tail is the same one, entered later.
 
+use std::collections::BTreeMap;
 use std::error::Error as StdError;
+use std::fs::File;
 use std::hint::black_box;
-use std::sync::Arc;
 use std::time::Instant;
 
 use audio_buffers::Layout;
 use audio_effects::{Bus, EFFECTS, Mixer, effect, parameter_name, presets};
-use instruments::{Playback, Zone, instrument, sampler};
+use audio_engine::{ChannelClip, ClipAudio, TrackRenderer};
+use engine_bridge::{Samples, render_graph};
+use instruments::instrument;
+use project_model::{
+    AudioFile, Endpoint, NodeKind, SAMPLER_KIND, SampleZone, Session, Source, ZoneMode,
+};
 use signal_graph::{Config, Event, Graph, Message, Node, NodeId, Runner};
+use wav_files::{Channels, SampleFormat, Spec, WavWriter};
 
 type TestResult = Result<(), Box<dyn StdError>>;
 
 /// Parameter names and the values they are set to.
 type Settings = &'static [(&'static str, f32)];
 
-/// Makes a node, or `None` if this build cannot.
-type Build = fn() -> Option<Box<dyn Node>>;
+/// Makes a rig.
+type Build = fn() -> Result<Rig, Box<dyn StdError>>;
 
 const RATE: u32 = 48_000;
 
@@ -57,6 +64,7 @@ fn noise(frame: usize) -> f32 {
 
 /// A committed graph with its audio and event sources, and a stereo sink.
 struct Rig {
+    /// Kept while the runner runs.
     _graph: Graph,
     runner: Runner,
     sources: Vec<NodeId>,
@@ -385,6 +393,24 @@ fn test_time_effects() -> TestResult {
 
 #[test]
 #[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_dynamics_below_the_threshold() -> TestResult {
+    // Below its threshold an expander works out a gain that above it is always 0 dB, so silence is
+    // compared with a signal that is also below.
+    print_header("Expander and gate, against a signal at -86 dBFS");
+    for preset in presets("dynamics").filter(|p| ["Expander", "Gate"].contains(&p.name)) {
+        let mut timings = Timings::default();
+        for _ in 0..REPEATS {
+            let build = || through(with(effect(preset.kind), preset.values)?);
+            keep_fastest(&mut timings.signal, build()?.time(10, 1e-4)?);
+            keep_fastest(&mut timings.zeros, build()?.time(10, 0.0)?);
+        }
+        timings.print(preset.name);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
 fn test_time_tails_from_full_scale() -> TestResult {
     print_header("Tails from full scale, without the shortcut");
     for (label, kind, settings) in [
@@ -408,19 +434,64 @@ fn test_time_tails_from_full_scale() -> TestResult {
     Ok(())
 }
 
-/// A sampler playing a 4-second noise at `level` on every key.
-fn noise_sampler(level: f32) -> Option<Box<dyn Node>> {
-    let samples: Vec<f32> = (0..4 * RATE as usize).map(|i| level * noise(i)).collect();
-    sampler(Arc::from([Zone {
-        low: 0,
-        high: 127,
-        root: 60,
-        playback: Playback::Gated,
-        choke: None,
-        tune: 0,
-        left: Arc::from(samples),
-        right: None,
-    }]))
+fn fm() -> Result<Rig, Box<dyn StdError>> {
+    played(with(instrument("fm"), &[])?)
+}
+
+fn synth() -> Result<Rig, Box<dyn StdError>> {
+    played(with(instrument("synth"), &[])?)
+}
+
+/// A project's sampler, playing 4 seconds of noise at `level` from a 32-bit float file on every
+/// key.
+fn sampler_project(level: f32) -> Result<Rig, Box<dyn StdError>> {
+    let frames = 4 * RATE as usize;
+    let samples: Vec<f32> = (0..frames).map(|i| level * noise(i)).collect();
+    let dir = std::env::temp_dir().join(format!("engine-bridge-subnormals-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let spec = Spec {
+        channels: Channels::Mono,
+        sample_rate: RATE,
+        format: SampleFormat::Float32,
+    };
+    let mut writer = WavWriter::new(File::create(dir.join("noise.wav"))?, spec)?;
+    writer.write(&[&samples])?;
+    writer.finish()?;
+    let mut session = Session::new();
+    let keys = session.add_midi_track("keys")?;
+    let sampler = session.add_node(NodeKind::Instrument {
+        kind: SAMPLER_KIND.to_owned(),
+        parameters: BTreeMap::new(),
+        zones: vec![SampleZone {
+            file: Source::Mono(AudioFile {
+                name: "noise.wav".to_owned(),
+                frames: frames as u64,
+            }),
+            low: 0,
+            high: 127,
+            root: 60,
+            mode: ZoneMode::Gated,
+            choke: None,
+            tune: 0,
+        }],
+        curves: BTreeMap::new(),
+    })?;
+    session.connect(Endpoint::Track(keys), 0, Endpoint::Node(sampler), 0)?;
+    session.connect(Endpoint::Node(sampler), 0, Endpoint::Output, 0)?;
+    let mut files = Samples::new(&dir);
+    let rendered = render_graph(session.state(), Config::new(RATE, BLOCK), &mut files)?;
+    std::fs::remove_dir_all(&dir)?;
+    if let Some(warning) = files.take_warnings().pop() {
+        return Err(warning.into());
+    }
+    Ok(Rig {
+        _graph: rendered.graph,
+        runner: rendered.runner,
+        sources: Vec::new(),
+        event_sources: rendered.event_sources.into_values().collect(),
+        sink: rendered.output,
+        frame: 0,
+    })
 }
 
 #[test]
@@ -437,23 +508,24 @@ fn test_time_instruments() -> TestResult {
         .map(|i| Message::note_off(0, 40 + 5 * i, 0))
         .collect::<Option<Vec<_>>>()
         .ok_or("bad note")?;
-    let cases: [(&str, Build); 4] = [
-        ("FM Synth", || instrument("fm")),
-        ("Subtractive Synth", || instrument("synth")),
-        ("Sampler", || noise_sampler(1.0)),
-        ("Sampler, subnormal sample", || noise_sampler(SUBNORMAL)),
+    // Each is compared with a signal of its own, so a ratio shows the slowdown.
+    let cases: [(&str, Build, Build); 4] = [
+        ("FM Synth", fm, fm),
+        ("Subtractive Synth", synth, synth),
+        ("Sampler", || sampler_project(1.0), || sampler_project(1.0)),
+        (
+            "Sampler, subnormal file",
+            || sampler_project(1.0),
+            || sampler_project(SUBNORMAL),
+        ),
     ];
-    for (label, build) in cases {
+    for (label, signal, build) in cases {
         let mut timings = Timings::default();
         for _ in 0..REPEATS {
-            // The signal is always a sampler's ordinary sample, so the ratio shows the slowdown.
-            let mut rig = played(match label {
-                "Sampler, subnormal sample" => with(noise_sampler(1.0), &[])?,
-                _ => with(build(), &[])?,
-            })?;
+            let mut rig = signal()?;
             rig.send(0.0, &chord(100)?)?;
             keep_fastest(&mut timings.signal, rig.time(10, 0.0)?);
-            let mut rig = played(with(build(), &[])?)?;
+            let mut rig = build()?;
             keep_fastest(&mut timings.zeros, rig.time(10, 0.0)?);
             rig.send(0.0, &chord(1)?)?;
             keep_fastest(&mut timings.subnormal, rig.time(10, 0.0)?);
@@ -462,7 +534,7 @@ fn test_time_instruments() -> TestResult {
         }
         timings.print(label);
     }
-    println!("(\"subnormal input\" here is the chord held at velocity 1)");
+    println!("(\"zeros\" is before any note; \"subnormal input\" is the chord held at velocity 1)");
 
     print_header("Subtractive Synth: a held chord whose oscillator levels are turned down to 0");
     for order in [1.0, 2.0, 3.0, 4.0] {
@@ -498,5 +570,57 @@ fn test_time_heavy_project() -> TestResult {
         share(median(&timings.signal)),
         share(timings.tail.iter().copied().fold(f64::NAN, f64::max)),
     );
+    Ok(())
+}
+
+/// One stored file, held in memory.
+struct Stored(Vec<f32>);
+
+impl ClipAudio for Stored {
+    fn read(
+        &mut self,
+        _file: usize,
+        frame: u64,
+        out: &mut [f32],
+    ) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        let start = usize::try_from(frame)?;
+        let samples = self.0.get(start..start + out.len()).ok_or("past the end")?;
+        out.copy_from_slice(samples);
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_clip_playback() -> TestResult {
+    const FRAMES: usize = RATE as usize;
+    // Each file is a channel's 1-second clip at −3 dB, as the reader thread and export render it.
+    let time = |level: f32| -> Result<Vec<f64>, Box<dyn StdError>> {
+        let mut stored = Stored((0..FRAMES).map(|i| level * noise(i)).collect());
+        let clip = ChannelClip {
+            file: 0,
+            offset: 0,
+            length: FRAMES as u64,
+            position: 0,
+            gain: 0.7,
+            fade_in: 0,
+            fade_out: 0,
+        };
+        let mut renderer = TrackRenderer::new(vec![clip], RATE)?;
+        let mut out = vec![0.0; FRAMES];
+        let start = Instant::now();
+        renderer.render(0, &mut out, &mut stored)?;
+        let nanos = start.elapsed().as_nanos();
+        black_box(&out);
+        Ok(vec![nanos as f64 / FRAMES as f64])
+    };
+    print_header("Clip playback, one channel");
+    let mut timings = Timings::default();
+    for _ in 0..4 * REPEATS {
+        keep_fastest(&mut timings.signal, time(1.0)?);
+        keep_fastest(&mut timings.zeros, time(0.0)?);
+        keep_fastest(&mut timings.subnormal, time(SUBNORMAL)?);
+    }
+    timings.print("Clip at -3 dB");
     Ok(())
 }

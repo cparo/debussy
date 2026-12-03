@@ -103,6 +103,8 @@ fn read(path: PathBuf, rate: u32) -> Result<Arc<[f32]>, String> {
         done += read;
     }
     samples.truncate(done);
+    // A 32-bit float file can hold subnormal samples, which a voice would interpolate between.
+    dsp::flush_all(&mut samples);
     Ok(samples.into())
 }
 
