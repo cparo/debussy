@@ -167,7 +167,7 @@ A project is a directory named `<name>.debussy`, containing:
 - `audio/` — the project's audio files;
 - `cache/` — derived data such as waveform summaries, which may be deleted at any time and
   regenerated.
-- `lock` — empty; a process holds an exclusive advisory lock on it while it has the project open
+- `lock` — empty; a process holds an exclusive lock on it while it has the project open
   ([ADR-0133](../adrs/0133-one-process-at-a-time-opens-a-project-enforced-by.md)).
 - `recording.json` — present only while a pass is recorded, or after a crash cut one off; it
   names the pass's takes (see `docs/architecture/recording.md` "Take recovery").
@@ -175,6 +175,23 @@ A project is a directory named `<name>.debussy`, containing:
 A reader must refuse a `format_version` newer than it supports and must migrate older ones ([ADR-0013](../adrs/0013-a-project-is-a-bundle-directory-with-versioned.md)).
 macOS presents the bundle as a single document of type `io.github.cparo.debussy.project`
 ([App bundle](platform.md#app-bundle), [ADR-0131](../adrs/0131-debussy-ships-as-a-debussy-app-bundle-that.md)).
+A bundle made on one supported system opens on every other.
+
+## File names
+
+One rule holds on every system for the names of files in `audio/`, in a project, a version, a
+recording marker or an archive. A name must be one plain name inside `audio/`: no directory parts,
+not hidden, at most 255 bytes. It must also be a name that Windows accepts and keeps as it is:
+
+- no control characters and none of `< > " | ? * \ / :`;
+- no dot or space at the end;
+- not a device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, or `COM` or `LPT` with 1 to 9
+  or `¹`, `²`, `³`), whatever its case or extension
+  ([ADR-0194](../adrs/0194-one-file-name-rule-holds-on-every-system-and-an.md)).
+
+Two names that differ only by case must not be used together, unless `audio/` holds a file of each
+name. The files Debussy names differ from every other in `audio/`, and from each other, by more
+than case ([ADR-0195](../adrs/0195-held-files-are-waited-for-one-second-and-the-disk.md)).
 
 ## Projects folder
 
@@ -184,28 +201,6 @@ lists the projects there: each directory named `*.debussy` directly inside it th
 `project.json` and is not open in any process (no process holds its `lock`), newest `project.json`
 modification time first, at most 1000 ([ADR-0133](../adrs/0133-one-process-at-a-time-opens-a-project-enforced-by.md)). A project elsewhere is
 opened through a folder dialog. The app keeps no list of recent projects. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
-
-## Project archives
-
-Share/Archive… writes a project as one zip file, `<name>.debussy.zip`, holding a single top-level
-directory `<name>.debussy/` with `project.json`, `versions/*.json` and `audio/*.wav`; `cache/`,
-`lock` and `recording.json` are left out. JSON entries are deflated and audio entries stored. The
-project is saved first, and the file is written beside its destination and renamed into place.
-Only `project_storage` depends on the `zip` crate ([ADR-0140](../adrs/0140-project-archives-are-read-and-written-with-the-zip.md)).
-
-Opening an archive unpacks it into the projects folder under the first free name and then opens
-it as any project. An archive is refused, leaving nothing behind, unless:
-
-- every entry is that directory, or one of the files or subdirectories above inside it, named
-  in UTF-8 with no absolute part, `..`, backslash or repeat;
-- no entry is a symbolic link or encrypted, and each is stored or deflated;
-- it has at most 100,000 entries, each JSON entry is at most 64 MB, and the bytes unpacked, counted
-  as they are written and never taken from the headers, stay within the free space on the
-  projects folder's volume less 1 GB.
-
-Unpacking goes into a hidden directory in the projects folder, renamed into place once complete
-and deleted on any failure; the result then passes the checks in [Loading](#loading)
-([ADR-0141](../adrs/0141-a-project-archive-is-a-plain-zip-of-the-bundle.md)).
 
 ## Saved format
 
@@ -247,6 +242,14 @@ Every file is written to `<file>.tmp` in the same directory, synced, renamed ove
 and the directory synced. A `.tmp` file found on open is deleted. A save writes `project.json`,
 writes only new or changed versions, and deletes the files of removed ones ([ADR-0049](../adrs/0049-saved-projects-use-their-own-format-types-crash.md)).
 
+Windows cannot sync a directory, so there that step does nothing: after a power cut a file is whole
+and is the old one or the new one, but the last changes may be missing. Where Windows refuses to
+create, rename or delete a file that another program holds, it is tried again
+([ADR-0193](../adrs/0193-saving-on-windows-syncs-files-but-not-folders-and.md)), for at most one second over all the files of
+one save, opening, cleanup or archive. A deleted version whose file still cannot be removed fails the
+save, after all else is saved, and is tried again by the next save and on closing
+([ADR-0195](../adrs/0195-held-files-are-waited-for-one-second-and-the-disk.md)).
+
 The interface saves the project after every change to the state or the named versions, including
 undo and redo; it has no explicit save ([ADR-0067](../adrs/0067-the-project-is-saved-after-every-edit.md)).
 
@@ -254,8 +257,8 @@ undo and redo; it has no explicit save ([ADR-0067](../adrs/0067-the-project-is-s
 
 A project file is untrusted input. Load refuses a file over 64 MB, nesting deeper than 64 levels,
 more than 10,000 tracks, 1,000,000 clips, 10,000 nodes, 100,000 connections or 10,000 versions,
-a sample rate outside the four project rates, names over 1024 bytes, and audio file names that are
-not plain names inside `audio/`. Every clip is checked against its track, ids must be unique, and
+a sample rate outside the four project rates, names over 1024 bytes, and audio file names that
+break a rule in [File names](#file-names). Every clip is checked against its track, ids must be unique, and
 every connection must join existing endpoints, never from the output or into a track, with a pan
 from −1 to 1. The tempo and meter must be within the limits in [Musical time](#musical-time). Curves have
 their own limits (see `docs/architecture/automation.md` "Curves in the project"). Load refuses more
@@ -268,7 +271,7 @@ by another process, or whose lock cannot be taken, is refused
 ([ADR-0133](../adrs/0133-one-process-at-a-time-opens-a-project-enforced-by.md)).
 
 A recording marker, `recording.json`, is limited to 1 MB, 10,000 tracks, one or two plain `.wav`
-file names inside `audio/` per track or, from version 2, one plain `.midilog` journal name, no file
+file names ([File names](#file-names)) per track or, from version 2, one plain `.midilog` journal name, no file
 named twice, and format version 1 or 2; version 2 adds `midi_latency` and journals. A marker
 outside these limits is discarded, never refusing the bundle
 ([ADR-0135](../adrs/0135-takes-interrupted-by-a-crash-are-recovered-from-a.md),
@@ -282,6 +285,10 @@ audio. Only plain `.wav` file names are deleted ([ADR-0049](../adrs/0049-saved-p
 and every plain `.midilog` MIDI take journal. Files used by a sampler's zones count as used.
 Takes recovered from a recording marker are kept until the interface places them
 ([ADR-0135](../adrs/0135-takes-interrupted-by-a-crash-are-recovered-from-a.md)).
+
+A used name that is not in `audio/` as written keeps the file the file system finds by it, and every
+file whose name differs from it only by case. A file that cannot be deleted is left for the next
+cleanup and never stops a project from opening ([ADR-0195](../adrs/0195-held-files-are-waited-for-one-second-and-the-disk.md)).
 
 ## Stored audio
 

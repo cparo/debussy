@@ -16,7 +16,9 @@ use project_model::{Session, TrackId, TrackKind};
 use serde::{Deserialize, Serialize};
 use wav_files::{Channels, WavReader, repair_sizes};
 
-use crate::validate::{MAX_MIDI_EVENTS, MAX_TRACKS, is_plain_file_name};
+use crate::files::Files;
+use crate::names::{case_key, is_plain_file_name};
+use crate::validate::{MAX_MIDI_EVENTS, MAX_TRACKS};
 
 /// The marker's file name in the bundle.
 pub(crate) const RECORDING_FILE: &str = "recording.json";
@@ -155,6 +157,7 @@ pub(crate) fn recover(
     audio: &Path,
     session: &Session,
     sample_rate: u32,
+    files: &mut Files,
 ) -> (Option<Recovery>, BTreeSet<String>) {
     let marker = bundle.join(RECORDING_FILE);
     if !marker.exists() {
@@ -173,12 +176,12 @@ pub(crate) fn recover(
         }
         Ok(None) => {
             // Already placed, or nothing was captured: nothing is lost.
-            let _ = fs::remove_file(&marker);
+            let _ = files.remove(&marker);
             (None, BTreeSet::new())
         }
         Err(reason) => {
             // A marker that cannot be removed is discarded again on the next open.
-            let _ = fs::remove_file(&marker);
+            let _ = files.remove(&marker);
             (Some(Recovery::Discarded { reason }), BTreeSet::new())
         }
     }
@@ -219,7 +222,7 @@ fn read(path: &Path) -> Result<SavedRecording, String> {
             if !is_plain_file_name(name) || !name.to_ascii_lowercase().ends_with(extension) {
                 return Err(format!("{name:?} is not a plain {extension} file name"));
             }
-            if !names.insert(name.as_str()) {
+            if !names.insert(case_key(name)) {
                 return Err(format!("the marker names {name:?} twice"));
             }
         }
@@ -244,7 +247,11 @@ fn place(
     let Some(start) = saved.start else {
         return Err("the crash came before capture began".into());
     };
-    let referenced = session.referenced_files();
+    let referenced: BTreeSet<String> = session
+        .referenced_files()
+        .into_iter()
+        .map(case_key)
+        .collect();
     let mut placed = false;
     let mut journal_gone = false;
     let mut tracks = Vec::new();
@@ -276,7 +283,7 @@ fn place(
             (TrackKind::Audio(layout), files)
                 if !is_journal_entry(files) && layout.channels() == files.len() =>
             {
-                if files.iter().any(|f| referenced.contains(f.as_str())) {
+                if files.iter().any(|f| referenced.contains(&case_key(f))) {
                     placed = true;
                     continue;
                 }

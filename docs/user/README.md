@@ -149,7 +149,8 @@ save: Debussy saves the project and writes it as one `Song.debussy.zip` file, wi
 unchanged and without the waveform caches, which are rebuilt on opening.
 
 To open an archive, choose **Open…**, then **Browse…**, and pick the `.zip` file. Debussy copies
-the project into `~/Music/Debussy` (as `Song 2` if `Song` is already there) and opens it. Double-
+the project into `~/Music/Debussy` (as `Song 2` if `Song` is already there) and opens it. Characters
+in its name that Windows does not allow, such as `?`, become `_`. Double-
 clicking the archive in the Finder also unzips it into a project you can open. Debussy only opens
 archives that hold a single project and nothing else, so an archive re-zipped by another tool may
 be refused; unzip it and open the project instead.

@@ -853,6 +853,21 @@ mod tests {
     }
 
     #[test]
+    fn test_update_open_document_knows_the_open_project_by_its_canonical_path()
+    -> Result<(), Box<dyn Error>> {
+        // On Windows `canonicalize` gives a path no dialog does, starting `\\?\`.
+        let dir = std::env::temp_dir().join(format!("debussy-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let canonical = dir.canonicalize()?;
+        let (mut shell, calls) = shell(None, Calls::default());
+        let _ = shell.update(Message::OpenDocument(canonical.clone()));
+        let _ = shell.update(Message::OpenDocument(dir.clone()));
+        std::fs::remove_dir_all(&dir)?;
+        assert_eq!(calls.borrow().prepared, vec![(canonical, None)]);
+        Ok(())
+    }
+
+    #[test]
     fn test_update_failed_open_document_on_the_start_screen_shows_status() {
         let calls = Calls {
             fails: true,

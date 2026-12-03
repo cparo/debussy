@@ -2,7 +2,7 @@
 //! "Project bundle", "Saving", "Loading", ADR-0013, ADR-0049).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,10 +11,12 @@ use project_model::{Session, State};
 use serde::Serialize;
 
 use crate::error::Error;
+use crate::files::{Files, sync_dir};
 use crate::format::SavedProject;
 use crate::migrate;
+use crate::names::{case_clashes, case_key, is_plain_file_name};
 use crate::recovery::{self, RECORDING_FILE, Recording, Recovery, SavedRecording};
-use crate::validate::{self, MAX_NAME_BYTES, SAMPLE_RATES, is_plain_file_name};
+use crate::validate::{self, MAX_NAME_BYTES, SAMPLE_RATES};
 
 /// The largest file this build will read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -46,6 +48,8 @@ pub struct Bundle {
     path: PathBuf,
     sample_rate: u32,
     versions: BTreeMap<String, SavedVersion>,
+    /// The deleted versions, still in `versions`, whose files a save could not remove.
+    held: BTreeSet<String>,
     /// What opening found in a recording marker, until taken.
     recovery: Option<Recovery>,
     /// The locked `lock` file; dropping it releases the lock.
@@ -76,6 +80,7 @@ impl Bundle {
             path: path.to_owned(),
             sample_rate,
             versions: BTreeMap::new(),
+            held: BTreeSet::new(),
             recovery: None,
             _lock: lock,
         };
@@ -87,7 +92,8 @@ impl Bundle {
     /// half-written by a crash, reads and checks `project.json` and every version (a file from
     /// elsewhere is untrusted), recovers the takes of a pass a crash cut off
     /// ([`Bundle::take_recovery`]), then deletes audio files that neither the state, any version
-    /// nor a recovered take uses. The returned [`Bundle`] holds the lock until it is dropped.
+    /// nor a recovered take uses. A file that cannot be deleted is left for the next open. The
+    /// returned [`Bundle`] holds the lock until it is dropped.
     ///
     /// # Errors
     ///
@@ -97,9 +103,10 @@ impl Bundle {
     pub fn open(path: &Path) -> Result<(Bundle, Session), Error> {
         let lock = lock(path)?;
         let versions_dir = path.join(VERSIONS_DIR);
-        remove_temp_files(path)?;
+        let mut files = Files::new();
+        remove_temp_files(path, &mut files)?;
         if versions_dir.is_dir() {
-            remove_temp_files(&versions_dir)?;
+            remove_temp_files(&versions_dir, &mut files)?;
         }
         let project_path = path.join(PROJECT_FILE);
         let saved = read_saved(&project_path)?;
@@ -133,28 +140,34 @@ impl Bundle {
                 .collect(),
         );
         let audio = path.join(AUDIO_DIR);
-        let (recovery, keep) = recovery::recover(path, &audio, &session, sample_rate);
+        check_case(&session, &audio).map_err(|r| invalid(&project_path, &r))?;
+        let (recovery, keep) = recovery::recover(path, &audio, &session, sample_rate, &mut files);
         let bundle = Bundle {
             path: path.to_owned(),
             sample_rate,
             versions,
+            held: BTreeSet::new(),
             recovery,
             _lock: lock,
         };
-        bundle.clean_up_keeping(&session, &keep)?;
+        // Nothing depends on cleanup, so what it could not do is left for the next open.
+        let _ = bundle.clean_up_keeping(&session, &keep, &mut files);
         Ok((bundle, session))
     }
 
     /// Saves `session`: its current state to `project.json`, each new or changed named version to
     /// `versions/<stamp>.json`, and removes the files of deleted versions. Every file is written
-    /// crash-safely: to a temporary file, synced, then renamed over the old one.
+    /// crash-safely: to a temporary file, synced, then renamed over the old one. A deleted
+    /// version whose file cannot be removed is reported once all else is saved, and its removal
+    /// is tried again by the next save and when the bundle is dropped.
     ///
     /// # Errors
     ///
     /// [`Error::Io`], [`Error::Json`].
     pub fn save(&mut self, session: &Session) -> Result<(), Error> {
+        let mut files = Files::new();
         let saved = validate::to_saved(session.state(), self.sample_rate);
-        write_json(&self.path.join(PROJECT_FILE), &saved)?;
+        write_json(&self.path.join(PROJECT_FILE), &saved, &mut files)?;
 
         let versions_dir = self.path.join(VERSIONS_DIR);
         fs::create_dir_all(&versions_dir).map_err(io(&versions_dir))?;
@@ -169,7 +182,8 @@ impl Bundle {
             let mut saved = validate::to_saved(state, self.sample_rate);
             saved.name = Some(name.clone());
             saved.saved_at = Some(stamp.clone());
-            write_json(&versions_dir.join(format!("{stamp}.json")), &saved)?;
+            let file = versions_dir.join(format!("{stamp}.json"));
+            write_json(&file, &saved, &mut files)?;
             self.versions.insert(
                 name.clone(),
                 SavedVersion {
@@ -178,31 +192,39 @@ impl Bundle {
                 },
             );
         }
-        let removed: Vec<String> = self
-            .versions
-            .keys()
-            .filter(|name| !session.versions().contains_key(*name))
-            .cloned()
-            .collect();
-        for name in removed {
-            if let Some(version) = self.versions.remove(&name) {
-                let file = versions_dir.join(format!("{}.json", version.stamp));
-                fs::remove_file(&file).map_err(io(&file))?;
+        // A version is forgotten only once its file is gone. Otherwise the file would never be
+        // tried again, and a new version of the same name would leave two files with one name.
+        self.held.clear();
+        let mut left = Ok(());
+        self.versions.retain(|name, version| {
+            if session.versions().contains_key(name) {
+                return true;
             }
-        }
+            let file = versions_dir.join(format!("{}.json", version.stamp));
+            match files.remove(&file) {
+                Ok(()) => false,
+                Err(error) if is_missing(&error) => false,
+                Err(error) => {
+                    left = Err(error);
+                    self.held.insert(name.clone());
+                    true
+                }
+            }
+        });
         sync_dir(&versions_dir)?;
-        Ok(())
+        left
     }
 
     /// Deletes every audio file in `audio/` that neither `session`'s current state nor any of its
-    /// versions uses, and every MIDI take journal, returning their names. Call it only when no undo history can refer to them:
+    /// versions uses, and every MIDI take journal, returning their names. A file that cannot be
+    /// deleted is left for the next time. Call it only when no undo history can refer to them:
     /// [`Bundle::open`] does, and the application does on closing the project.
     ///
     /// # Errors
     ///
     /// [`Error::Io`].
     pub fn clean_up(&self, session: &Session) -> Result<Vec<String>, Error> {
-        self.clean_up_keeping(session, &BTreeSet::new())
+        self.clean_up_keeping(session, &BTreeSet::new(), &mut Files::new())
     }
 
     /// [`Bundle::clean_up`], also keeping the files in `extra`.
@@ -210,27 +232,31 @@ impl Bundle {
         &self,
         session: &Session,
         extra: &BTreeSet<String>,
+        files: &mut Files,
     ) -> Result<Vec<String>, Error> {
         let audio = self.audio_dir();
         if !audio.is_dir() {
             return Ok(Vec::new());
         }
-        let mut keep: BTreeSet<&str> = session.referenced_files();
-        keep.extend(extra.iter().map(String::as_str));
-        let mut removed = Vec::new();
+        let mut used: BTreeSet<&str> = session.referenced_files();
+        used.extend(extra.iter().map(String::as_str));
+        // Every name is read before any file is deleted, to know which files the used names reach.
+        let mut listed = BTreeMap::new();
         for entry in fs::read_dir(&audio).map_err(io(&audio))? {
             let entry = entry.map_err(io(&audio))?;
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let is_file = entry.file_type().map_err(io(&audio))?.is_file();
+            if let Ok(name) = entry.file_name().into_string() {
+                listed.insert(name, entry.file_type().is_ok_and(|t| t.is_file()));
+            }
+        }
+        let keep = names_on_disk(&audio, &used, &listed);
+        let mut removed = Vec::new();
+        for (name, is_file) in listed {
             if is_file
                 && is_plain_file_name(&name)
                 && is_take_file(&name)
-                && !keep.contains(name.as_str())
+                && !keep.contains(&name)
+                && files.remove(&audio.join(&name)).is_ok()
             {
-                let path = entry.path();
-                fs::remove_file(&path).map_err(io(&path))?;
                 removed.push(name);
             }
         }
@@ -248,6 +274,7 @@ impl Bundle {
         write_json(
             &self.path.join(RECORDING_FILE),
             &SavedRecording::from(recording),
+            &mut Files::new(),
         )
     }
 
@@ -258,13 +285,10 @@ impl Bundle {
     /// [`Error::Io`].
     pub fn clear_recording(&self) -> Result<(), Error> {
         let marker = self.path.join(RECORDING_FILE);
-        match fs::remove_file(&marker) {
+        match Files::new().remove(&marker) {
             Ok(()) => sync_dir(&self.path),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(Error::Io {
-                path: marker,
-                source,
-            }),
+            Err(error) if is_missing(&error) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -326,6 +350,18 @@ impl Bundle {
     }
 }
 
+impl Drop for Bundle {
+    /// Tries again to remove the files of deleted versions, which would otherwise come back when
+    /// the project is next opened. The lock is still held.
+    fn drop(&mut self) {
+        let mut files = Files::new();
+        for version in self.held.iter().filter_map(|name| self.versions.get(name)) {
+            let file = format!("{}.json", version.stamp);
+            let _ = files.remove(&self.path.join(VERSIONS_DIR).join(file));
+        }
+    }
+}
+
 /// `millis` since the Unix epoch as an ISO 8601 basic UTC stamp, `YYYYMMDDTHHMMSS.mmmZ`.
 pub(crate) fn stamp(millis: u64) -> String {
     let (year, month, day, hour, minute, second) = civil(millis / 1000);
@@ -376,12 +412,7 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
 /// dies.
 fn lock(bundle: &Path) -> Result<File, Error> {
     let path = bundle.join(LOCK_FILE);
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(io(&path))?;
+    let file = Files::new().open_or_create(&path)?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(Error::Locked(bundle.to_owned())),
@@ -449,8 +480,9 @@ fn json_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(files)
 }
 
-/// Deletes files in `dir` left half-written by a crash.
-fn remove_temp_files(dir: &Path) -> Result<(), Error> {
+/// Deletes files in `dir` left half-written by a crash. One that cannot be deleted is left:
+/// nothing reads it, and the next open tries again.
+fn remove_temp_files(dir: &Path, files: &mut Files) -> Result<(), Error> {
     for entry in fs::read_dir(dir).map_err(io(dir))? {
         let path = entry.map_err(io(dir))?.path();
         let temp = path
@@ -458,7 +490,7 @@ fn remove_temp_files(dir: &Path) -> Result<(), Error> {
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.ends_with(TEMP_SUFFIX));
         if temp && path.is_file() {
-            fs::remove_file(&path).map_err(io(&path))?;
+            let _ = files.remove(&path);
         }
     }
     Ok(())
@@ -466,7 +498,7 @@ fn remove_temp_files(dir: &Path) -> Result<(), Error> {
 
 /// Writes `saved` to `path` crash-safely: to `<path>.tmp`, synced, renamed over `path`, then the
 /// directory synced, so `path` always holds either the old or the new file.
-fn write_json<T: Serialize>(path: &Path, saved: &T) -> Result<(), Error> {
+fn write_json<T: Serialize>(path: &Path, saved: &T, files: &mut Files) -> Result<(), Error> {
     let text = serde_json::to_vec_pretty(saved).map_err(|source| Error::Json {
         path: path.to_owned(),
         source,
@@ -474,20 +506,78 @@ fn write_json<T: Serialize>(path: &Path, saved: &T) -> Result<(), Error> {
     let mut temp = path.as_os_str().to_owned();
     temp.push(TEMP_SUFFIX);
     let temp = PathBuf::from(temp);
-    let mut file = File::create(&temp).map_err(io(&temp))?;
+    let mut file = files.create(&temp)?;
     file.write_all(&text).map_err(io(&temp))?;
     file.sync_all().map_err(io(&temp))?;
     drop(file);
-    fs::rename(&temp, path).map_err(io(path))?;
+    files.rename(&temp, path)?;
     if let Some(dir) = path.parent() {
         sync_dir(dir)?;
     }
     Ok(())
 }
 
-/// Syncs a directory, so renames and removals in it survive a crash.
-fn sync_dir(dir: &Path) -> Result<(), Error> {
-    File::open(dir).and_then(|d| d.sync_all()).map_err(io(dir))
+/// Whether `error` says the file is not there.
+fn is_missing(error: &Error) -> bool {
+    matches!(error, Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Refuses audio file names in `session` that differ only by case, unless `audio` holds a file of
+/// each name: where a file system takes both for one file, one track's audio would be another's.
+fn check_case(session: &Session, audio: &Path) -> Result<(), String> {
+    let clashes = case_clashes(session.referenced_files());
+    if clashes.is_empty() {
+        return Ok(());
+    }
+    let listed: BTreeSet<String> = fs::read_dir(audio)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    match clashes
+        .iter()
+        .find(|(a, b)| !listed.contains(*a) || !listed.contains(*b))
+    {
+        Some((a, b)) => Err(format!(
+            "the audio file names {a:?} and {b:?} differ only by case"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The names, of those `listed` in the directory `audio`, that the `used` names reach. A name is
+/// itself where it is listed. Where it is not, the file system may know a file by it all the same,
+/// by its own rules on case and accents, and any name differing only by case counts too.
+fn names_on_disk(
+    audio: &Path,
+    used: &BTreeSet<&str>,
+    listed: &BTreeMap<String, bool>,
+) -> BTreeSet<String> {
+    let mut keep = BTreeSet::new();
+    let mut unlisted = BTreeSet::new();
+    for &name in used {
+        if listed.contains_key(name) {
+            keep.insert(name.to_owned());
+        } else {
+            unlisted.insert(case_key(name));
+            if let Ok(found) = audio.join(name).canonicalize()
+                && let Some(found) = found.file_name().and_then(|n| n.to_str())
+            {
+                keep.insert(found.to_owned());
+            }
+        }
+    }
+    if !unlisted.is_empty() {
+        keep.extend(
+            listed
+                .keys()
+                .filter(|name| unlisted.contains(&case_key(name)))
+                .cloned(),
+        );
+    }
+    keep
 }
 
 /// Whether `name` is a file cleanup manages: a WAV file, or a MIDI take journal.

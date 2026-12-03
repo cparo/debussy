@@ -21,6 +21,7 @@ use crate::format::{
     SavedSample, SavedSequence, SavedSide, SavedSource, SavedTempo, SavedTrack, SavedTrackKind,
     SavedWireHandle, SavedWirePoint, SavedZone, SavedZoneMode,
 };
+use crate::names::is_plain_file_name;
 
 fn side_to_saved(side: Option<Side>) -> Option<SavedSide> {
     side.map(|s| match s {
@@ -61,8 +62,6 @@ pub const MAX_SEQUENCES: usize = 1_000_000;
 pub const MAX_MIDI_EVENTS: usize = 2_000_000;
 /// The longest name, effect id or parameter name, in bytes.
 pub const MAX_NAME_BYTES: usize = 1024;
-/// The longest audio file name, in bytes.
-pub const MAX_FILE_NAME_BYTES: usize = 255;
 
 /// The MIDI sequences of a state being saved, each once, in the order clips first refer to them.
 #[derive(Default)]
@@ -549,19 +548,10 @@ fn check_name(name: &str, what: &str) -> Result<(), String> {
     })
 }
 
-/// Whether `name` is a plain file name inside `audio/`: no directory parts, no `..`, not hidden,
-/// not empty, at most [`MAX_FILE_NAME_BYTES`].
-pub(crate) fn is_plain_file_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_FILE_NAME_BYTES
-        && !name.starts_with('.')
-        && !name.contains(['/', '\\', ':', '\0'])
-}
-
 fn file_from_saved(file: SavedFile) -> Result<AudioFile, String> {
     ensure(is_plain_file_name(&file.name), || {
         format!(
-            "audio file name {:?} is not a plain name inside audio/",
+            "audio file name {:?} is not a plain name inside audio/ that every system accepts",
             file.name
         )
     })?;

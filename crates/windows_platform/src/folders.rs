@@ -35,7 +35,7 @@ pub fn settings_path() -> Option<PathBuf> {
 
 /// The free space, in bytes, this user may fill on the volume holding the folder `dir`; `None` if
 /// it cannot be found. Unpacking a project archive is limited by it
-/// (`docs/architecture/project.md` "Project archives").
+/// (`docs/architecture/archives.md` "Project archives").
 pub fn available_space(dir: &Path) -> Option<u64> {
     let dir = std::path::absolute(dir).ok()?;
     // On a thread of its own, as waiting for a Windows Runtime operation can deadlock on a

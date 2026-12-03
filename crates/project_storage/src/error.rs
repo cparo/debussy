@@ -49,7 +49,7 @@ pub enum Error {
         /// What is wrong.
         reason: String,
     },
-    /// A file is not a project archive, or breaks a rule for one (`docs/architecture/project.md`
+    /// A file is not a project archive, or breaks a rule for one (`docs/architecture/archives.md`
     /// "Project archives").
     #[error("{path}: {reason}")]
     Archive {

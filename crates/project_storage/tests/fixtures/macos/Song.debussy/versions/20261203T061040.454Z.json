@@ -1,0 +1,144 @@
+{
+  "format_version": 14,
+  "name": "Before the keys?",
+  "saved_at": "20261203T061040.454Z",
+  "sample_rate": 48000,
+  "tracks": [
+    {
+      "id": 2,
+      "name": "Vox",
+      "kind": {
+        "kind": "audio",
+        "layout": "mono"
+      },
+      "clips": [
+        {
+          "id": 4,
+          "source": {
+            "kind": "mono",
+            "file": {
+              "name": "Vox 1.wav",
+              "frames": 1000
+            }
+          },
+          "offset": 100,
+          "length": 800,
+          "position": 24000,
+          "gain_db": -3.5,
+          "fade_in": 40,
+          "fade_out": 0
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Grüße ✓",
+      "kind": {
+        "kind": "audio",
+        "layout": "stereo"
+      },
+      "clips": [
+        {
+          "id": 8,
+          "source": {
+            "kind": "stereo",
+            "left": {
+              "name": "Grüße 1 L.wav",
+              "frames": 1000
+            },
+            "right": {
+              "name": "Grüße 1 R.wav",
+              "frames": 1000
+            }
+          },
+          "offset": 0,
+          "length": 1000,
+          "position": 0,
+          "gain_db": 0.0,
+          "fade_in": 0,
+          "fade_out": 0
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": 0,
+      "kind": {
+        "kind": "mixer",
+        "channels": 3,
+        "parameters": {
+          "channel 2 pan": -1.0,
+          "channel 3 pan": 1.0
+        }
+      },
+      "curve_ports": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": 1,
+      "from": {
+        "kind": "node",
+        "id": 0
+      },
+      "output": 0,
+      "to": {
+        "kind": "output"
+      },
+      "input": 0,
+      "pan": 0.0
+    },
+    {
+      "id": 3,
+      "from": {
+        "kind": "track",
+        "id": 2
+      },
+      "output": 0,
+      "to": {
+        "kind": "node",
+        "id": 0
+      },
+      "input": 0,
+      "pan": 0.0
+    },
+    {
+      "id": 6,
+      "from": {
+        "kind": "track",
+        "id": 5
+      },
+      "output": 0,
+      "to": {
+        "kind": "node",
+        "id": 0
+      },
+      "input": 1,
+      "pan": 0.0,
+      "from_side": "left"
+    },
+    {
+      "id": 7,
+      "from": {
+        "kind": "track",
+        "id": 5
+      },
+      "output": 0,
+      "to": {
+        "kind": "node",
+        "id": 0
+      },
+      "input": 2,
+      "pan": 0.0,
+      "from_side": "right"
+    }
+  ],
+  "tempo": {
+    "bpm": 120.0,
+    "beats_per_bar": 4,
+    "beat_unit": 4
+  },
+  "curves": [],
+  "sequences": []
+}

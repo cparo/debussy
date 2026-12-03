@@ -15,7 +15,8 @@
 //! - `export`: [`export`], [`ExportFormat`], [`WavDepth`], [`Mp3Bitrate`], [`ExportChannels`],
 //!   [`OfflineRender`].
 //! - `lame`: [`Lame`], found by probing, and its [`LameEncoder`].
-//! - `naming`: names for imported and recorded files: [`safe_stem`] and [`unique_names`].
+//! - `naming`: names for imported and recorded files: [`safe_stem`], [`unique_names`] and
+//!   [`name_key`].
 //! - `error`: [`Error`].
 
 #![forbid(unsafe_code)]
@@ -30,4 +31,4 @@ pub use error::Error;
 pub use export::{ExportChannels, ExportFormat, Mp3Bitrate, OfflineRender, WavDepth, export};
 pub use import::{ImportFormat, Imported, import, import_sample};
 pub use lame::{Lame, LameEncoder};
-pub use naming::{safe_stem, unique_names};
+pub use naming::{name_key, safe_stem, unique_names};
