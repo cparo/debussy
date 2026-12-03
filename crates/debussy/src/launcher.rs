@@ -349,22 +349,19 @@ mod tests {
 
         assert_eq!(
             refused(&dir.join("Song.debussy").join("New.debussy"), Some(48_000))?,
-            "Nothing can be saved inside the project Song. Choose a place outside it."
+            "That is inside the project Song. Save outside it."
         );
         assert!(refused(&audio.join("New.debussy"), Some(48_000))?.contains("project Song"));
         assert!(refused(&song, Some(48_000))?.contains("already exists"));
 
         assert_eq!(
             refused(&audio, None)?,
-            "audio is a part of the project Song. Choose Song.debussy instead."
+            "audio is inside the project Song. Open Song.debussy instead."
         );
         let other = dir.join("Samples");
         std::fs::create_dir_all(&other)?;
         std::fs::write(other.join("kick.tmp"), b"kept")?;
-        assert_eq!(
-            refused(&other, None)?,
-            "Samples is not a Debussy project. A project is a folder such as Song.debussy."
-        );
+        assert_eq!(refused(&other, None)?, "Samples is not a Debussy project.");
         assert_eq!(std::fs::read_dir(&other)?.count(), 1, "nothing is touched");
         Ok(())
     }

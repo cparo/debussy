@@ -31,7 +31,8 @@ pub fn is_archive(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
-/// What the window says about `error` in place of its own words, if it can say what to do instead.
+/// What the window says about `error` in place of its own words, if it can say it
+/// better: short, as the start screen shows one line, and with what to do instead.
 pub fn advice(error: &StorageError) -> Option<String> {
     let name = |path: &Path| {
         path.file_name().map_or_else(
@@ -45,20 +46,17 @@ pub fn advice(error: &StorageError) -> Option<String> {
     };
     match error {
         StorageError::Inside { bundle, .. } => Some(format!(
-            "Nothing can be saved inside the project {}. Choose a place outside it.",
+            "That is inside the project {}. Save outside it.",
             stem(bundle)
         )),
         StorageError::NotAProject(path) => Some(match enclosing_bundle(path) {
             Some(bundle) => format!(
-                "{} is a part of the project {}. Choose {} instead.",
+                "{} is inside the project {}. Open {} instead.",
                 name(path),
                 stem(&bundle),
                 name(&bundle)
             ),
-            None => format!(
-                "{} is not a Debussy project. A project is a folder such as Song.debussy.",
-                name(path)
-            ),
+            None => format!("{} is not a Debussy project.", name(path)),
         }),
         _ => None,
     }
