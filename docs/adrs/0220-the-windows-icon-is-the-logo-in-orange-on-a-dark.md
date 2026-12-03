@@ -29,5 +29,6 @@ lines, which mostly vanish at 16 pixels.
 ## Consequences
 
 - At 16 pixels the D and its arrowhead can be seen, and the curls are only a shade.
+- The Explorer and the taskbar show the icon. The window's title bar does not, as `winit` gives the window none (#263).
 - `Debussy.app` still has no icon on macOS.
 - The icon can be replaced at any time without breaking anything.

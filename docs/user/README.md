@@ -1,14 +1,14 @@
 # Using Debussy
 
-Debussy is in early development. This guide covers what works today.
+Debussy is in early development. This guide covers what works today, on macOS and Windows. On Windows, read
+[Debussy on Windows](windows.md) first: it says how to install Debussy and what is different there,
+such as **Ctrl** in place of **⌘**.
 
 ## Starting
 
-Build once with `cargo build --release`, then run:
-
-```sh
-target/release/debussy
-```
+Download Debussy from the [releases page](https://github.com/cparo/debussy/releases). Each release's
+notes say how to install it and open it the first time. Or build it with `cargo build --release` and run
+`target/release/debussy`, as the examples on this page do.
 
 The window opens on a start screen. Pick a sample rate (44.1, 48, 88.2 or 96 kHz; 48 kHz unless
 you choose another) and click **New project…** to choose where to save it. Projects go in
@@ -16,7 +16,7 @@ you choose another) and click **New project…** to choose where to save it. Pro
 project's sample rate is fixed once it is created.
 
 Below that, the start screen lists the projects in `~/Music/Debussy`, newest first; click one to
-open it. **Browse…** opens a `.debussy` project stored anywhere else.
+open it. **Browse…** opens a `.debussy` project stored anywhere else (on Windows, **Open folder…**).
 
 With a project open, the ≡ menu at the top right has **New project…** (⌘N) and **Open…** (⌘O),
 which shows the same list over the window (Escape cancels); the open project is saved before the
@@ -74,17 +74,8 @@ built-in speakers and microphone are separate devices; combine them in
 [Audio MIDI Setup](https://support.apple.com/en-ca/guide/audio-midi-setup/ams59f301fda/mac) as an
 aggregate device to record with them.)
 
-On Windows, the device list shows an output together with an input of the same hardware, such as
-**Speakers (Scarlett 2i2 USB) + Analogue 1 + 2**, once for each input it has. A device listed without
-a **+** plays but cannot record. Two settings in Windows must also be right:
-
-- **Sample rate:** an input records only at the rate it is set to in Windows. If that is not the
-  project's, Debussy says both. Change it in the Control Panel, under **Sound > Recording >** the
-  input **> Properties > Advanced**.
-- **Microphone access:** in Settings, under **Privacy & security > Microphone** (on Windows 10,
-  **Privacy > Microphone**), turn it on, also for desktop apps.
-
-After changing either, click **Arm** off and on again. Playback goes on in the meantime.
+On Windows, two settings must be right first, and devices are listed differently: see
+[Recording on Windows](windows.md#recording).
 
 1. While stopped, click **Arm** on each track to record. The first armed track opens the device's
    inputs; macOS asks for microphone access the first time.
@@ -105,7 +96,7 @@ the dialog, turn the click **On** or **Off**; it sounds while playing or recordi
 export. Type the tempo in BPM and press Enter, and pick the meter (beats per bar / beat unit). The
 BPM counts the beat unit, so 6/8 at 120 clicks eighth notes. The tempo and meter are saved with
 the project and can be undone; change them while stopped. The sound (Block, Click or Stick) and
-level are remembered on this Mac. The first beat of each bar is louder. Click outside the dialog
+level are remembered on this computer. The first beat of each bar is louder. Click outside the dialog
 to close it.
 
 The grid button beside the waveform and spectrogram buttons draws bar and beat lines over the
@@ -123,8 +114,7 @@ is, after the count-in.
 3. Click **Arm** and choose your keyboard as the input. With **Monitor** on you hear what you play.
 4. Record as for audio. Notes you play during the count-in are heard but not recorded.
 
-On Windows, some MIDI devices work with one program at a time. If another program has yours, Debussy
-says so; close that program and Debussy connects by itself.
+On Windows, some MIDI devices work with one program at a time: see [MIDI on Windows](windows.md#midi).
 
 To tighten the timing, stop, select a range over the track and press **Q**: pick a grid and a
 strength, then click **Quantize**. **Key…** in the ≡ menu sets which notes the track labels, or
@@ -152,19 +142,19 @@ target/release/debussy MySong.debussy --export mix.m4a --mono   # AAC, mono mix
 target/release/debussy MySong.debussy --export mix.mp3 --bitrate 256   # MP3 (default 320)
 ```
 
-MP3 export needs LAME, which Debussy does not include. Install it with `brew install lame` and
+MP3 export needs a Mac with LAME, which Debussy does not include. Install it with `brew install lame` and
 restart Debussy; **MP3** then appears among the export formats.
 
 A command-line export renders the whole project and exits without opening the window.
 
 ## Sharing a project
 
-A project is a folder that the Finder shows as one file, which cloud drives and chat apps may not
+A project is a folder (the Finder shows it as one file), which cloud drives and chat apps may not
 handle. To send one, choose **Share/Archive…** from the ≡ menu (while stopped) and pick where to
 save: Debussy saves the project and writes it as one `Song.debussy.zip` file, with its audio
 unchanged and without the waveform caches, which are rebuilt on opening.
 
-To open an archive, choose **Open…**, then **Browse…**, and pick the `.zip` file. Debussy copies
+To open an archive, choose **Open…**, then **Browse…** (on Windows, **Open archive…**), and pick the `.zip` file. Debussy copies
 the project into `~/Music/Debussy` (as `Song 2` if `Song` is already there) and opens it. Characters
 in its name that Windows does not allow, such as `?`, become `_`. Double-
 clicking the archive in the Finder also unzips it into a project you can open. Debussy only opens
