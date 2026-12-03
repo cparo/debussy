@@ -35,7 +35,7 @@ impl PortClock {
     /// It is the timestamp's, unless that is after `arrival`, which cannot be, or more than
     /// [`MAX_DELIVERY_NANOS`] before it; then it is `arrival`. So it is never later than `arrival`,
     /// nor earlier than it by more than that limit, whatever the port's clock does in the long run.
-    /// It is never before the message before it.
+    /// But it is never before the message before it, which comes first if two calls overlap.
     pub(super) fn host_nanos(&mut self, timestamp: i64, arrival: u64) -> u64 {
         let since = clock::nanos_of_units(u128::try_from(timestamp).unwrap_or(0));
         let stamped = self.origin.saturating_add(since);
@@ -45,6 +45,17 @@ impl PortClock {
         } else {
             arrival
         };
+        self.in_order(time)
+    }
+
+    /// The host time of a message without a readable timestamp, that reached Debussy at host time
+    /// `arrival`: that, and never before the message before it.
+    pub(super) fn unstamped(&mut self, arrival: u64) -> u64 {
+        self.in_order(arrival)
+    }
+
+    /// `time`, or the last message's if that is later. It is the last message's from now on.
+    fn in_order(&mut self, time: u64) -> u64 {
         self.last = self.last.max(time);
         self.last
     }
@@ -111,6 +122,20 @@ mod tests {
         assert_eq!(first, OPENED + 150 * MS);
         let second = clock.host_nanos(units(145 * MS), OPENED + 151 * MS);
         assert_eq!(second, first);
+    }
+
+    #[test]
+    fn test_unstamped_is_the_arrival_and_holds_back_the_next_message() {
+        let mut clock = PortClock::new(OPENED);
+        let first = clock.unstamped(OPENED + 105 * MS);
+        assert_eq!(first, OPENED + 105 * MS);
+        // Stamped before that, and believable by itself.
+        let second = clock.host_nanos(units(100 * MS), OPENED + 106 * MS);
+        assert_eq!(second, first);
+        let third = clock.host_nanos(units(107 * MS), OPENED + 108 * MS);
+        assert_eq!(third, OPENED + 107 * MS);
+        // An arrival read before the last message's.
+        assert_eq!(clock.unstamped(OPENED + 106 * MS), third);
     }
 
     #[test]

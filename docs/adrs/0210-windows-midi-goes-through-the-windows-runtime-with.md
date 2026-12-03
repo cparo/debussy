@@ -25,8 +25,10 @@ choice of API was put to Chris Paro with the plan for Windows.
   [ADR-0146](0146-midi-devices-use-coremidi-through-objc2-core-midi.md).
 - **Patents:** the sender was checked as `docs/research/timed-midi-send-patents.md` describes. An agent
   read the statuses there from Google Patents under Chris Paro's rule. The one patent treated as in
-  force, US 12,468,333, does not read on the design. Two later details are listed in the note under
-  "As built" and were not part of that check.
+  force, US 12,468,333, does not read on the design. Two later details, listed in the note under
+  "As built", were checked by agents other than the code's author: no claim they read reads on them. The
+  closest, US 9,942,272, is shown as lapsed for unpaid fees since 2026-04-10, and is clearly avoided by one
+  element only.
 
 ## Alternatives considered
 

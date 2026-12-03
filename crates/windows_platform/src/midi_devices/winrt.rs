@@ -186,7 +186,7 @@ fn open_input(id: &str, on_bytes: OnBytes) -> Result<Input> {
             let stamp = message.as_ref().ok().and_then(|m| m.Timestamp().ok());
             let host_nanos = match stamp {
                 Some(stamp) => lock(&times).host_nanos(stamp.Duration, arrival),
-                None => arrival,
+                None => lock(&times).unstamped(arrival),
             };
             let read = message.and_then(|m| read(&m, |bytes| on_bytes(host_nanos, Some(bytes))));
             if read.is_err() {
