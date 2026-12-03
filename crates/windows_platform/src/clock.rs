@@ -23,8 +23,9 @@ fn nanos_of_counter(ticks: i64, frequency: i64) -> u64 {
     nanos_of_units(ticks * UNITS_PER_SECOND / frequency)
 }
 
-/// The host time of a performance counter value that Windows gives in units of 100 ns.
-fn nanos_of_units(units: u128) -> u64 {
+/// A performance counter value, or a length of time, that Windows gives in units of 100 ns, in
+/// nanoseconds.
+pub(crate) fn nanos_of_units(units: u128) -> u64 {
     u64::try_from(units * 100).unwrap_or(u64::MAX)
 }
 

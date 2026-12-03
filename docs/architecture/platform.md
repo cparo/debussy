@@ -7,8 +7,7 @@ Debussy supports macOS on Apple silicon, and Windows on x86-64 from Windows 10 v
 and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-supports-windows-10-22h2-and-later-on-x86.md)).
 
 Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
-below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, MIDI
-devices report that they are not available.
+below where the two differ (see `docs/architecture/crates.md` "Dependency rules").
 
 ## Compressed audio codecs
 
@@ -138,6 +137,31 @@ dropped. Each input's queue to the audio thread holds 1024 messages; what does n
 Every dropped message is counted and the count is readable from the input. Timestamps are clamped
 when stamped (see `docs/architecture/engine.md` "Live MIDI input"). No input causes a panic
 ([ADR-0146](../adrs/0146-midi-devices-use-coremidi-through-objc2-core-midi.md)).
+
+## Windows MIDI devices
+
+MIDI endpoints are listed, followed and opened through the Windows Runtime's `Windows.Devices.Midi`
+and `DeviceWatcher`, used only inside `windows_platform`. An endpoint's id is its Windows device id
+([ADR-0210](../adrs/0210-windows-midi-goes-through-the-windows-runtime-with.md)). One thread follows
+the endpoints, opens the ports and closes them; no other may wait for Windows to do so. An endpoint
+has one port, open while any input or output on it is, and opened again when the endpoint returns. A
+port that cannot be opened is tried again for as long as it is wanted, and why is reported once by
+`take_error` and shown on the status line
+([ADR-0213](../adrs/0213-windows-midi-ports-are-opened-in-the-background.md)).
+
+Input bytes are parsed as a MIDI cable's are, running status included, under the rules above: a system
+message, a message cut short and a run of stray data bytes are one drop each. A message's host time
+is its timestamp added to the host time at which its port had been opened. If that is after the
+message reached Debussy or more than 10 ms before, it is the time it got there. The origin must not be
+moved while the port is open
+([ADR-0212](../adrs/0212-windows-midi-input-times-come-from-a-fixed-origin.md)).
+
+Output is sent by one thread, which waits on a high-resolution timer and sends each message when it is
+due, in order of due time and then of arrival, and never early. At most 16,384 messages wait, the last
+quarter being only for those that end a note or a hold. Closing an output sends what it has waiting at
+once and in order, without its note-ons, and waits up to 1 s for that. What waits for a port that fails
+or goes away is dropped, and each output on it is told once
+([ADR-0211](../adrs/0211-one-thread-sends-windows-midi-when-it-is-due-and.md)).
 
 ## App bundle
 

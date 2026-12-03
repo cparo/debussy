@@ -1,6 +1,6 @@
 [package]
 name = "windows_platform"
-description = "platform_interfaces for Windows: cpal audio devices, Media Foundation codecs, and folders through the Windows Runtime; MIDI is not available yet."
+description = "platform_interfaces for Windows: cpal audio devices, Media Foundation codecs, and MIDI devices and folders through the Windows Runtime."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -16,12 +16,16 @@ cpal = "0.18.2"
 platform_interfaces = { path = "../platform_interfaces" }
 # The version `cpal` uses; it moves when `cpal` does (ADR-0191).
 windows = { version = "0.62.2", features = [
+    "Devices_Enumeration",
+    "Devices_Midi",
     "Storage",
     "Storage_FileProperties",
     "Storage_Search",
+    "Storage_Streams",
     "Win32_Devices_Properties",
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",

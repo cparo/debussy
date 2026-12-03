@@ -591,6 +591,9 @@ mod tests {
         ) -> Result<midi::LiveInput, String> {
             Err("no MIDI here".into())
         }
+        fn midi_refusal(&mut self) -> Option<String> {
+            None
+        }
         fn close_midi_input(&mut self, _: project_model::TrackId) {}
         fn midi_outputs(&mut self) -> Vec<crate::MidiOutputChoice> {
             Vec::new()

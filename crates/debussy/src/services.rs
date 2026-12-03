@@ -27,7 +27,8 @@ use engine_bridge::{ClickSound, track_renderers};
 use import_export::{Lame, import, import_sample, name_key, safe_stem, unique_names};
 use midi::{LIVE_QUEUE_CAPACITY, LiveInput, OutProducer};
 use platform_interfaces::{
-    CodecFormat, Codecs, MidiDevices, MidiDirection, MidiEndpointId, MidiInput,
+    CodecFormat, Codecs, Error as PlatformError, MidiDevices, MidiDirection, MidiEndpointId,
+    MidiInput,
 };
 use project_model::{MAX_ZONES, Session, Source, State, TrackId};
 use project_storage::{
@@ -674,6 +675,20 @@ impl Services for AppServices {
             .map_err(|e| e.to_string())?;
         self.midi_open.insert(track, opened);
         Ok(input)
+    }
+
+    fn midi_refusal(&mut self) -> Option<String> {
+        // An input that went away is not told of: it connects again when it returns.
+        let refused = self
+            .midi_open
+            .values_mut()
+            .filter_map(|input| input.take_error())
+            .filter(|error| !matches!(error, PlatformError::StreamStopped(_)))
+            .last();
+        match refused {
+            Some(error) => Some(error.to_string()),
+            None => self.midi_outs.as_ref()?.take_refusal(),
+        }
     }
 
     fn close_midi_input(&mut self, track: TrackId) {

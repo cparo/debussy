@@ -13,7 +13,7 @@
 ## Building and Running
 
 Debussy targets macOS on Apple silicon, and Windows on x86-64, where it plays and records audio
-but has no MIDI devices yet. One-time setup per clone:
+and MIDI. One-time setup per clone:
 
 1. Install Rust with [rustup](https://rustup.rs). The pinned toolchain in `rust-toolchain.toml`
    installs itself on first build. If `cargo` is not found, run `. ~/.cargo/env`.

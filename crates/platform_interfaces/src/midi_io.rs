@@ -50,14 +50,17 @@ pub trait MidiInput: Send {
     /// The endpoint it is open on.
     fn endpoint(&self) -> &MidiEndpointId;
     /// An error since the last call, if there was one: [`Error::StreamStopped`] when the
-    /// endpoint went away. The input reconnects by itself when the endpoint returns.
+    /// endpoint went away, or, from a platform that opens in the background, why the endpoint could
+    /// not be opened, such as [`Error::NotAllowed`] while another program has it. The input
+    /// connects by itself when the endpoint returns or is free.
     fn take_error(&mut self) -> Option<Error>;
     /// Messages dropped since it opened: those that were not valid channel messages, and those
     /// the callback refused.
     fn dropped(&self) -> u64;
 }
 
-/// An open output. Dropping it closes it.
+/// An open output. Dropping it closes it; what was to be sent later is then sent at once, in order
+/// and perhaps without the notes it would start, or still goes out when it is due.
 pub trait MidiOutput: Send {
     /// The endpoint it is open on.
     fn endpoint(&self) -> &MidiEndpointId;
@@ -67,6 +70,13 @@ pub trait MidiOutput: Send {
     ///
     /// [`Error::StreamStopped`] while the endpoint is offline, or [`Error::Platform`].
     fn send(&mut self, at_host_nanos: Option<u64>, messages: &[Message]) -> Result<(), Error>;
+    /// An error since the last call that [`MidiOutput::send`] has not returned, if there was one and
+    /// the platform knows of it without a send: [`Error::StreamStopped`] when the endpoint went away
+    /// with messages that were to be sent, or why the endpoint could not be opened, as for
+    /// [`MidiInput::take_error`].
+    fn take_error(&mut self) -> Option<Error> {
+        None
+    }
 }
 
 /// The platform's MIDI endpoints.
