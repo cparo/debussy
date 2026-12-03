@@ -7,7 +7,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[dependencies]
+# Only for the system this crate is for; elsewhere it is empty (docs/architecture/crates.md).
+[target.'cfg(target_os = "macos")'.dependencies]
+audio_buffers = { path = "../audio_buffers" }
 block2 = { version = "0.6.2", default-features = false, features = ["std"] }
 cpal = "0.18.2"
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }

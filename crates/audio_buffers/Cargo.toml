@@ -1,6 +1,6 @@
 [package]
 name = "audio_buffers"
-description = "Sample blocks, preallocated block pools, and lock-free single-producer/single-consumer queues."
+description = "Sample blocks, preallocated block pools, and lock-free single-producer/single-consumer queues and sample rings."
 version.workspace = true
 publish = false
 edition.workspace = true

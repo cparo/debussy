@@ -11,6 +11,8 @@
 //! - `pool`: [`BlockPool`], a free list of preallocated blocks.
 //! - `queue`: [`queue::channel`], the wait-free [`Producer`]/[`Consumer`] pair. Its module is the
 //!   crate's only `unsafe` code (ADR-0028).
+//! - `ring`: [`SampleRing`], a ring of samples two threads share by reference, pushed and popped in
+//!   slices.
 //! - `error`: [`Error`].
 //!
 //! # Handing blocks between threads
@@ -26,8 +28,10 @@ mod block;
 mod error;
 mod pool;
 pub mod queue;
+mod ring;
 
 pub use block::{Block, Layout, MAX_FRAMES, MIN_FRAMES};
 pub use error::Error;
 pub use pool::BlockPool;
 pub use queue::{Consumer, Producer};
+pub use ring::SampleRing;

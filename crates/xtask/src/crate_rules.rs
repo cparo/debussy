@@ -67,38 +67,130 @@ const CRATES: &[(&str, Kind)] = &[
     ("project_storage", Kind::Io),
     ("import_export", Kind::Io),
     ("macos_platform", Kind::Platform),
+    ("windows_platform", Kind::Platform),
     ("debussy_ui", Kind::Ui),
     ("debussy", Kind::Binary),
     ("realtime_guard", Kind::TestSupport),
     ("xtask", Kind::Tooling),
 ];
 
-/// The only crate that may hold platform-specific code.
-const PLATFORM_CRATE: &str = "macos_platform";
-/// The only crate that may depend on [`PLATFORM_CRATE`].
+/// What is particular to a crate of [`Kind::Platform`]. Only these crates may hold
+/// platform-specific code (ADR-0189).
+struct Platform {
+    /// The crate.
+    name: &'static str,
+    /// The target [`BINARY_CRATE`] depends on it for, as its `Cargo.toml` writes it.
+    target: &'static str,
+    /// Name prefixes of the third-party crates that only platform crates naming them here may
+    /// depend on.
+    bindings: &'static [&'static str],
+}
+
+/// Every platform crate.
+const PLATFORMS: &[Platform] = &[
+    Platform {
+        name: "macos_platform",
+        target: "cfg(target_os = \"macos\")",
+        bindings: &["cpal", "objc2"],
+    },
+    Platform {
+        name: "windows_platform",
+        target: "cfg(target_os = \"windows\")",
+        bindings: &["cpal", "windows"],
+    },
+];
+/// The only crate that may depend on a platform crate.
 const BINARY_CRATE: &str = "debussy";
+/// The only file of [`BINARY_CRATE`] that may name a platform crate.
+const BINARY_PLATFORM_MODULE: &str = "src/platform.rs";
 /// The UI crate, which must not depend on I/O or platform crates.
 const UI_CRATE: &str = "debussy_ui";
 /// The test-support crate, usable only as a dev-dependency.
 const GUARD_CRATE: &str = "realtime_guard";
-/// Crates allowed to contain `unsafe` code.
-const UNSAFE_ALLOWED: &[&str] = &[PLATFORM_CRATE, GUARD_CRATE];
+/// Crates allowed to contain `unsafe` code anywhere.
+const UNSAFE_ALLOWED: &[&str] = &[GUARD_CRATE];
 /// The one third-party crate a real-time core crate may depend on.
 const REALTIME_THIRD_PARTY: &str = "thiserror";
-/// Name prefixes of third-party crates that only [`PLATFORM_CRATE`] may depend on.
-const PLATFORM_ONLY_PREFIXES: &[&str] = &["cpal", "objc2"];
 /// The attribute every crate outside [`UNSAFE_ALLOWED`] and [`SCOPED_UNSAFE`] must carry in its
 /// root.
 const FORBID_UNSAFE: &str = "#![forbid(unsafe_code)]";
 /// The attribute a crate in [`SCOPED_UNSAFE`] carries in its root instead.
 const DENY_UNSAFE: &str = "#![deny(unsafe_code)]";
-/// The attribute that opts a module back in to `unsafe`.
-const ALLOW_UNSAFE: &str = "#![allow(unsafe_code)]";
-/// Crates allowed `unsafe` in one module only, and that module's file (ADR-0028).
-const SCOPED_UNSAFE: &[(&str, &str)] = &[("audio_buffers", "src/queue.rs")];
+/// Crates allowed `unsafe` in one module and its submodules only, and that module's path without
+/// `.rs` (ADR-0028, ADR-0051, ADR-0191).
+const SCOPED_UNSAFE: &[(&str, &str)] = &[
+    ("audio_buffers", "src/queue"),
+    ("macos_platform", "src/sys"),
+    ("windows_platform", "src/sys"),
+];
 
 fn kind_of(name: &str) -> Option<Kind> {
     CRATES.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+}
+
+/// Whether `source` has `word` outside its comments. A word is a run of letters, digits and `_`.
+fn names(source: &str, word: &str) -> bool {
+    source.lines().any(|line| {
+        line.split("//")
+            .next()
+            .unwrap_or_default()
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == word)
+    })
+}
+
+/// Whether `source` has `unsafe` code, or an attribute that stops the lint against it.
+fn opts_in_to_unsafe(source: &str) -> bool {
+    names(source, "unsafe")
+        || source.lines().any(|line| {
+            let code = line.split("//").next().unwrap_or_default();
+            names(code, "unsafe_code") && ["allow", "expect", "warn"].iter().any(|w| names(code, w))
+        })
+}
+
+/// Reports each Rust file of `package` that breaks the rules on where `unsafe` code and the names
+/// of platform crates may be.
+fn check_sources(
+    package: &Package,
+    files: &[String],
+    read: &dyn Fn(&str) -> Result<String>,
+) -> Result<Vec<Problem>> {
+    let mut problems = Vec::new();
+    let scoped = SCOPED_UNSAFE.iter().find(|(name, _)| *name == package.name);
+    let is_binary = package.name == BINARY_CRATE;
+    if scoped.is_none() && !is_binary {
+        return Ok(problems);
+    }
+    let prefix = format!("{}/", package.dir());
+    for file in files {
+        let Some(path) = file.strip_prefix(&prefix).filter(|p| p.ends_with(".rs")) else {
+            continue;
+        };
+        if let Some((_, module)) = scoped
+            && path != format!("{module}.rs")
+            && !path.starts_with(&format!("{module}/"))
+            && opts_in_to_unsafe(&read(file)?)
+        {
+            problems.push(Problem::in_file(
+                file,
+                format!("only {prefix}{module} may have or allow unsafe code in this crate"),
+            ));
+        }
+        if is_binary && path != BINARY_PLATFORM_MODULE {
+            let source = read(file)?;
+            for platform in PLATFORMS.iter().filter(|p| names(&source, p.name)) {
+                problems.push(Problem::in_file(
+                    file,
+                    format!(
+                        "names `{}`: only {prefix}{BINARY_PLATFORM_MODULE} may name a platform \
+                         crate (docs/architecture/crates.md \"Dependency rules\")",
+                        platform.name
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(problems)
 }
 
 /// Reports every breach of the crate rules in the workspace at `root`.
@@ -119,7 +211,7 @@ fn check_packages(
     read: &dyn Fn(&str) -> Result<String>,
 ) -> Result<Vec<Problem>> {
     let mut problems = Vec::new();
-    let mut problems_scoped = Vec::new();
+    let mut in_sources = Vec::new();
     for package in packages {
         let mut report = |message: String| {
             problems.push(Problem::in_file(&package.manifest, message));
@@ -168,25 +260,16 @@ fn check_packages(
                 report(format!(
                     "crate root must contain `{required}`: only {} may contain unsafe code \
                      (docs/architecture/crates.md \"Dependency rules\")",
-                    UNSAFE_ALLOWED.join(" and ")
+                    UNSAFE_ALLOWED
+                        .iter()
+                        .copied()
+                        .chain(SCOPED_UNSAFE.iter().map(|(name, _)| *name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ));
             }
         }
-        if let Some((_, module)) = scoped {
-            let allowed = format!("{}/{module}", package.dir());
-            let prefix = format!("{}/", package.dir());
-            for file in files {
-                if file.starts_with(&prefix) && file.ends_with(".rs") && *file != allowed {
-                    let opts_in = read(file)?.lines().any(|l| l.trim() == ALLOW_UNSAFE);
-                    if opts_in {
-                        problems_scoped.push(Problem::in_file(
-                            file,
-                            format!("only {allowed} may allow unsafe code in this crate"),
-                        ));
-                    }
-                }
-            }
-        }
+        in_sources.extend(check_sources(package, files, read)?);
 
         for dep in &package.dependencies {
             if dep.third_party {
@@ -197,13 +280,13 @@ fn check_packages(
                         dep.name
                     ));
                 }
-                let platform_only = PLATFORM_ONLY_PREFIXES
-                    .iter()
-                    .any(|p| dep.name.starts_with(p));
-                if platform_only && package.name != PLATFORM_CRATE {
+                let binds = |p: &&Platform| p.bindings.iter().any(|b| dep.name.starts_with(b));
+                let owners: Vec<&str> = PLATFORMS.iter().filter(binds).map(|p| p.name).collect();
+                if !owners.is_empty() && !owners.contains(&package.name.as_str()) {
                     report(format!(
-                        "depends on `{}`: only `{PLATFORM_CRATE}` may depend on platform crates",
-                        dep.name
+                        "depends on `{}`: only `{}` may",
+                        dep.name,
+                        owners.join("` and `")
                     ));
                 }
                 continue;
@@ -232,10 +315,21 @@ fn check_packages(
                     )),
                 }
             }
-            if dep.name == PLATFORM_CRATE && package.name != BINARY_CRATE {
-                report(format!(
-                    "depends on `{PLATFORM_CRATE}`: only `{BINARY_CRATE}` may"
-                ));
+            if let Some(platform) = PLATFORMS.iter().find(|p| p.name == dep.name) {
+                if package.name != BINARY_CRATE {
+                    report(format!(
+                        "depends on `{}`: only `{BINARY_CRATE}` may",
+                        platform.name
+                    ));
+                } else if dep.target.as_deref() != Some(platform.target) {
+                    report(format!(
+                        "depends on `{}` for {}: it must be in \
+                         [target.'{}'.dependencies]",
+                        platform.name,
+                        dep.target.as_deref().unwrap_or("every target"),
+                        platform.target
+                    ));
+                }
             }
             if package.name == UI_CRATE && matches!(dep_kind, Kind::Io | Kind::Platform) {
                 report(format!(
@@ -247,7 +341,7 @@ fn check_packages(
             }
         }
     }
-    problems.extend(problems_scoped);
+    problems.extend(in_sources);
     Ok(problems)
 }
 
@@ -262,8 +356,20 @@ mod tests {
             name: name.into(),
             kind,
             third_party,
+            target: None,
         }
     }
+
+    /// [`BINARY_CRATE`]'s dependency on a platform crate, for `target`.
+    fn on_platform(name: &str, target: Option<&str>) -> Dependency {
+        Dependency {
+            target: target.map(str::to_owned),
+            ..workspace(name, DependencyKind::Normal)
+        }
+    }
+
+    const MAC: &str = "macos_platform";
+    const WINDOWS: &str = "windows_platform";
 
     fn workspace(name: &str, kind: DependencyKind) -> Dependency {
         dep(name, kind, false)
@@ -325,13 +431,19 @@ mod tests {
             ),
             package("wav_files", vec![workspace("dsp", DependencyKind::Normal)]),
             package(
-                PLATFORM_CRATE,
-                vec![registry("cpal"), registry("objc2-audio-toolbox")],
+                MAC,
+                vec![
+                    registry("cpal"),
+                    registry("objc2-audio-toolbox"),
+                    workspace("audio_buffers", DependencyKind::Normal),
+                ],
             ),
+            package(WINDOWS, vec![registry("cpal"), registry("windows")]),
             package(
                 BINARY_CRATE,
                 vec![
-                    workspace(PLATFORM_CRATE, DependencyKind::Normal),
+                    on_platform(MAC, Some("cfg(target_os = \"macos\")")),
+                    on_platform(WINDOWS, Some("cfg(target_os = \"windows\")")),
                     workspace(UI_CRATE, DependencyKind::Normal),
                 ],
             ),
@@ -398,7 +510,64 @@ mod tests {
         assert_one(
             &[package(UI_CRATE, vec![registry("objc2-foundation")])],
             "`objc2-foundation`",
+        )?;
+        // Each platform crate has its own system's bindings only.
+        assert_one(
+            &[package(MAC, vec![registry("windows")])],
+            "only `windows_platform` may",
+        )?;
+        assert_one(
+            &[package(WINDOWS, vec![registry("objc2")])],
+            "only `macos_platform` may",
+        )?;
+        assert_one(
+            &[package(BINARY_CRATE, vec![registry("windows-sys")])],
+            "`windows-sys`",
         )
+    }
+
+    #[test]
+    fn test_check_packages_reports_platform_crate_on_the_other() -> Result<(), Box<dyn Error>> {
+        for (from, to) in [(MAC, WINDOWS), (WINDOWS, MAC)] {
+            assert_one(
+                &[package(from, vec![workspace(to, DependencyKind::Normal)])],
+                &format!("depends on `{to}`: only `debussy` may"),
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_check_packages_reports_platform_crate_for_another_target() -> Result<(), Box<dyn Error>>
+    {
+        let binary = |dep| [package(BINARY_CRATE, vec![dep])];
+        assert_one(&binary(on_platform(MAC, None)), "for every target")?;
+        assert_one(
+            &binary(on_platform(WINDOWS, Some("cfg(target_os = \"macos\")"))),
+            "[target.'cfg(target_os = \"windows\")'.dependencies]",
+        )
+    }
+
+    #[test]
+    fn test_check_packages_reports_platform_crate_named_twice() -> Result<(), Box<dyn Error>> {
+        let packages = [package(BINARY_CRATE, vec![])];
+        let files: Vec<String> = ["src/main.rs", "src/platform.rs", "tests/codecs.rs"]
+            .iter()
+            .map(|f| format!("crates/debussy/{f}"))
+            .collect();
+        let read = |path: &str| {
+            Ok(match path {
+                "crates/debussy/src/main.rs" => {
+                    format!("{FORBID_UNSAFE}\n// Not macos_platform.\nmod platform;\n")
+                }
+                _ => format!("{FORBID_UNSAFE}\npub use windows_platform::folders;\n"),
+            })
+        };
+        let found = check_packages(&packages, VERSION, &files, &read)?;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path, "crates/debussy/tests/codecs.rs");
+        assert!(found[0].message.contains("names `windows_platform`"));
+        Ok(())
     }
 
     #[test]
@@ -432,7 +601,7 @@ mod tests {
         // Platform and UI share a tier, so only the two specific rules catch this edge.
         let found = messages(&[package(
             UI_CRATE,
-            vec![workspace(PLATFORM_CRATE, DependencyKind::Normal)],
+            vec![workspace(MAC, DependencyKind::Normal)],
         )])?;
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("only `debussy` may"), "{found:?}");
@@ -474,7 +643,8 @@ mod tests {
         let packages = [
             package("wav_files", vec![]),
             package(GUARD_CRATE, vec![]),
-            package(PLATFORM_CRATE, vec![]),
+            package(MAC, vec![]),
+            package(WINDOWS, vec![]),
         ];
         let read = |_: &str| {
             Ok("#![deny(unsafe_code)]\n// #![forbid(unsafe_code)] in a comment\n".to_string())
@@ -502,21 +672,47 @@ mod tests {
 
     #[test]
     fn test_check_packages_scoped_unsafe_only_in_its_module() -> Result<(), Box<dyn Error>> {
-        let packages = [package("audio_buffers", vec![])];
-        let files: Vec<String> = ["clippy.toml", "src/lib.rs", "src/queue.rs", "src/pool.rs"]
-            .iter()
-            .map(|f| format!("crates/audio_buffers/{f}"))
-            .collect();
-        let read = |path: &str| {
-            Ok(match path {
-                "crates/audio_buffers/src/lib.rs" => DENY_UNSAFE.to_string(),
-                _ => format!("//! A module.\n{ALLOW_UNSAFE}\n"),
-            })
-        };
-        let found = check_packages(&packages, VERSION, &files, &read)?;
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].path, "crates/audio_buffers/src/pool.rs");
+        for (name, allowed) in [
+            ("audio_buffers", "src/queue.rs"),
+            (MAC, "src/sys/mod.rs"),
+            (WINDOWS, "src/sys.rs"),
+            (WINDOWS, "src/sys/timers.rs"),
+        ] {
+            let packages = [package(name, vec![])];
+            let files: Vec<String> = ["clippy.toml", "src/lib.rs", allowed, "src/system.rs"]
+                .iter()
+                .map(|f| format!("crates/{name}/{f}"))
+                .collect();
+            for source in [
+                "#![allow(unsafe_code)]",
+                "#[allow(unsafe_code, dead_code)]",
+                "#[expect(unsafe_code)]",
+                "    let x = unsafe { f() };",
+            ] {
+                let read = |path: &str| {
+                    Ok(if path.ends_with("src/lib.rs") {
+                        format!("//! The only `unsafe` code is elsewhere.\n{DENY_UNSAFE}\n")
+                    } else {
+                        format!("//! A module.\n{source}\n")
+                    })
+                };
+                let found = check_packages(&packages, VERSION, &files, &read)?;
+                assert_eq!(found.len(), 1, "{source}: {found:?}");
+                assert_eq!(found[0].path, format!("crates/{name}/src/system.rs"));
+            }
+        }
         Ok(())
+    }
+
+    #[test]
+    fn test_platforms_are_the_platform_crates() {
+        let listed: Vec<&str> = CRATES
+            .iter()
+            .filter(|(_, kind)| *kind == Kind::Platform)
+            .map(|(name, _)| *name)
+            .collect();
+        let described: Vec<&str> = PLATFORMS.iter().map(|p| p.name).collect();
+        assert_eq!(listed, described);
     }
 
     #[test]

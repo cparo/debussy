@@ -24,7 +24,6 @@ use disk_streaming::{
 };
 use engine_bridge::{ClickSound, track_renderers};
 use import_export::{Lame, import, import_sample, safe_stem, unique_names};
-use macos_platform::MacCodecs;
 use midi::{LIVE_QUEUE_CAPACITY, LiveInput, OutProducer};
 use platform_interfaces::{MidiDevices, MidiDirection, MidiEndpointId, MidiInput};
 use project_model::{MAX_ZONES, Session, Source, State, TrackId};
@@ -39,6 +38,7 @@ use wav_files::WavReader;
 use crate::audio::AudioOutput;
 use crate::export_settings;
 use crate::midi_out::{self, MidiOuts};
+use crate::platform::SystemCodecs;
 use crate::project::{build_waveform_caches_for, export_state, waveform_cache};
 
 /// The bundled sound a remembered click sound names.
@@ -415,7 +415,7 @@ impl Services for AppServices {
                 &path,
                 &self.bundle.audio_dir(),
                 self.bundle.sample_rate(),
-                &MacCodecs::new(),
+                &SystemCodecs::new(),
             )
             .map_err(|e| e.to_string())?;
             if result.frames == 0 {
@@ -502,7 +502,7 @@ impl Services for AppServices {
                 &path,
                 &self.bundle.audio_dir(),
                 self.bundle.sample_rate(),
-                &MacCodecs::new(),
+                &SystemCodecs::new(),
             );
             let stored = match stored {
                 Ok(stored) if stored.frames > 0 => stored,
@@ -924,6 +924,25 @@ mod tests {
 
     use super::*;
 
+    /// Makes a link to the folder `to` at `link`.
+    #[cfg(unix)]
+    fn link_folder(to: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(to, link)
+    }
+
+    /// Makes a link to the folder `to` at `link`, or none if this user may not: Windows then
+    /// answers with the error `ERROR_PRIVILEGE_NOT_HELD`.
+    #[cfg(windows)]
+    fn link_folder(to: &Path, link: &Path) -> std::io::Result<()> {
+        match std::os::windows::fs::symlink_dir(to, link) {
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                eprintln!("no link in this test: {error}");
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
     #[test]
     fn test_audio_files_in_walks_subfolders_and_skips_hidden_and_other_files()
     -> Result<(), Box<dyn Error>> {
@@ -942,7 +961,7 @@ mod tests {
         ] {
             std::fs::write(dir.join(name), b"")?;
         }
-        std::os::unix::fs::symlink(&dir, dir.join("Hats/loop"))?;
+        link_folder(&dir, &dir.join("Hats/loop"))?;
         let mut found = Vec::new();
         audio_files_in(&dir, &mut found)?;
         found.sort();

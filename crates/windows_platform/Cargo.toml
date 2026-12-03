@@ -1,0 +1,21 @@
+[package]
+name = "windows_platform"
+description = "platform_interfaces for Windows: folders through the Windows Runtime; audio, codecs and MIDI are not available yet."
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Only for the system this crate is for; elsewhere it is empty (docs/architecture/crates.md).
+[target.'cfg(target_os = "windows")'.dependencies]
+platform_interfaces = { path = "../platform_interfaces" }
+# The version `cpal` uses; it moves when `cpal` does (ADR-0191).
+windows = { version = "0.62.2", features = [
+    "Storage",
+    "Storage_FileProperties",
+    "Storage_Search",
+] }
+
+[lints]
+workspace = true

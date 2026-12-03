@@ -42,6 +42,8 @@ pub struct Dependency {
     pub kind: DependencyKind,
     /// Whether it comes from a registry or git, rather than a local path.
     pub third_party: bool,
+    /// The target it is limited to, as `Cargo.toml` writes it, such as `cfg(windows)`.
+    pub target: Option<String>,
 }
 
 /// The `Cargo.toml` section a dependency is declared in.
@@ -140,6 +142,10 @@ fn dependency(value: &Value) -> Result<Dependency> {
         name: string(value, "name")?.to_string(),
         kind,
         third_party: value.get("source").and_then(Value::as_str).is_some(),
+        target: value
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -164,7 +170,8 @@ mod tests {
           "kind": null, "rename": null},
          {"name": "audio_buffers", "source": null, "kind": null, "path": "/r/crates/audio_buffers"},
          {"name": "realtime_guard", "source": null, "kind": "dev", "rename": "guard"},
-         {"name": "cc", "source": "git+https://example.com/cc", "kind": "build"}]},
+         {"name": "cc", "source": "git+https://example.com/cc", "kind": "build",
+          "target": "cfg(windows)"}]},
       {"name": "debussy", "version": "0.1.0", "manifest_path": "/r/crates/debussy/Cargo.toml",
        "targets": [{"kind": ["bin"], "src_path": "/r/crates/debussy/src/main.rs"}],
        "dependencies": []}
@@ -182,15 +189,15 @@ mod tests {
         let kinds: Vec<_> = dsp
             .dependencies
             .iter()
-            .map(|d| (d.name.as_str(), d.kind, d.third_party))
+            .map(|d| (d.name.as_str(), d.kind, d.third_party, d.target.as_deref()))
             .collect();
         assert_eq!(
             kinds,
             vec![
-                ("thiserror", DependencyKind::Normal, true),
-                ("audio_buffers", DependencyKind::Normal, false),
-                ("realtime_guard", DependencyKind::Dev, false),
-                ("cc", DependencyKind::Build, true),
+                ("thiserror", DependencyKind::Normal, true, None),
+                ("audio_buffers", DependencyKind::Normal, false, None),
+                ("realtime_guard", DependencyKind::Dev, false, None),
+                ("cc", DependencyKind::Build, true, Some("cfg(windows)")),
             ]
         );
         assert_eq!(

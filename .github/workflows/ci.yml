@@ -32,6 +32,22 @@ jobs:
       - run: rustup toolchain install 1.90 --profile minimal
       - run: cargo +1.90 test --workspace
 
+  windows-gate:
+    name: Windows gate (pinned toolchain)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo xtask precommit
+      - run: cargo test --workspace --no-fail-fast
+
+  windows-msrv:
+    name: Windows MSRV (1.90)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.90 --profile minimal
+      - run: cargo +1.90 test --workspace --no-fail-fast
+
   deny:
     name: Dependencies (cargo deny)
     runs-on: macos-latest

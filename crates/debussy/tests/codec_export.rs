@@ -11,9 +11,15 @@ use audio_buffers::Layout;
 use audio_engine::{ChannelClip, ClipAudio, RenderFeed, TrackFeed, TrackFeeds, TrackRenderer};
 use debussy_ui::AAC_BITRATES;
 use import_export::{ExportChannels, ExportFormat, Lame, Mp3Bitrate, OfflineRender, export};
-use macos_platform::{MacCodecs, folders};
 use platform_interfaces::{CodecFormat, Codecs};
 use signal_graph::{Config, Graph};
+
+/// The application's choice of platform crate, of which this test uses only a part.
+#[allow(unused_imports)]
+#[path = "../src/platform.rs"]
+mod platform;
+
+use platform::{SystemCodecs, folders};
 
 /// Stored audio for the render, in memory.
 struct Memory(Arc<Vec<f32>>);
@@ -83,7 +89,7 @@ fn export_sine(
         channels,
         rate,
         path,
-        &MacCodecs::new(),
+        &SystemCodecs::new(),
         lame,
     )?;
     Ok(())
@@ -92,7 +98,7 @@ fn export_sine(
 /// Decodes `path` and checks it holds one second of the half-scale sine as `format`, at `rate`
 /// with `channels`.
 fn check_sine(
-    codecs: &MacCodecs,
+    codecs: &SystemCodecs,
     path: &Path,
     format: CodecFormat,
     rate: u32,
@@ -137,7 +143,7 @@ fn check_sine(
 fn test_aac_export_at_every_offered_bit_rate_decodes_to_the_sine() -> Result<(), Box<dyn Error>> {
     let dir = std::env::temp_dir().join(format!("aac-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let codecs = MacCodecs::new();
+    let codecs = SystemCodecs::new();
     for kbps in AAC_BITRATES {
         for (channels, count) in [(ExportChannels::Stereo, 2), (ExportChannels::Mono, 1)] {
             let path = dir.join(format!("sine-{kbps}-{count}.m4a"));
@@ -158,7 +164,7 @@ fn test_mp3_export_with_real_lame_decodes_to_the_sine() -> Result<(), Box<dyn Er
     };
     let dir = std::env::temp_dir().join(format!("mp3-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
-    let codecs = MacCodecs::new();
+    let codecs = SystemCodecs::new();
     for rate in [48_000, 96_000] {
         let path = dir.join(format!("sine-{rate}.mp3"));
         let format = ExportFormat::Mp3 {

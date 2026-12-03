@@ -13,7 +13,8 @@ Line budgets for each kind of document are set in `crates/xtask/src/budget.rs`.
 
 `cargo xtask check` also enforces `docs/architecture/crates.md` "Dependency rules" on every
 crate's direct dependencies, dev- and build-dependencies included. Each crate's kind is set in
-`crates/xtask/src/crate_rules.rs`; a workspace crate missing from it fails the check.
+`crates/xtask/src/crate_rules.rs`; a workspace crate missing from it fails the check. It also checks
+where `unsafe` code may be, and that only one file of `debussy` names the platform crates.
 
 ## Commit gate
 
@@ -25,8 +26,12 @@ The Claude Code hook is a Python 3 script using only the standard library. It in
 commands a Bash call would run (quoted text and heredoc bodies are not commands), and its
 `--self-test` cases run in CI ([ADR-0027](../adrs/0027-the-commit-guard-parses-shell-commands-with-python.md)).
 
-CI runs the same gate, and additionally builds and tests on both the MSRV and the pinned toolchain
-and runs `cargo deny check`.
+CI runs the same gate, and additionally builds and tests on both the MSRV and the pinned toolchain,
+on macOS and on Windows, and runs `cargo deny check`. A crate whose tests cannot pass on Windows yet
+is excluded there by name, in `.github/workflows/ci.yml`, with the issue that will include it.
+
+`.gitattributes` checks text out with LF line endings on every system; a new kind of binary file
+needs a line there.
 
 Every action a workflow uses is pinned to a full commit SHA, with its release tag in a comment.
 Dependabot proposes updates to those pins, and to nothing else ([ADR-0033](../adrs/0033-github-actions-are-pinned-to-commit-shas-and.md)).

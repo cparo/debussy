@@ -7,7 +7,8 @@ Debussy supports macOS on Apple silicon, and Windows on x86-64 from Windows 10 v
 and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-supports-windows-10-22h2-and-later-on-x86.md)).
 
 Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
-below where the two differ (see `docs/architecture/crates.md` "Dependency rules").
+below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, audio
+devices, compressed codecs and MIDI devices report that they are not available.
 
 ## Compressed audio codecs
 
@@ -24,16 +25,22 @@ error. Every AudioToolbox status is checked ([ADR-0051](../adrs/0051-audiotoolbo
 
 ## Folders
 
-The paths of the app's folders and files on macOS (the projects folder, the settings file, and the
-folders searched for `lame`) are worked out in `macos_platform::folders`; no other crate names a
-macOS folder. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
+The paths of the app's folders and files (the projects folder, the settings file, and the folders
+searched for `lame`), and the free space of a volume, come from the `folders` module of the system's
+platform crate; no other crate names a system's folder. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
+
+On Windows, projects go in `Debussy` in the user's Music known folder, the settings file is
+`%LOCALAPPDATA%\Debussy\settings.json`, and `lame` is searched for nowhere. Folders and free space
+are read through Windows Runtime classes; when Windows does not answer, the lookup has no result and
+nothing is assumed in its place
+([ADR-0192](../adrs/0192-windows-folders-and-free-space-come-from-windows.md)).
 
 ## Audio device I/O
 
 Audio devices are opened, enumerated and streamed through `cpal`, used only inside the platform
 crates and only behind Debussy's own audio I/O interface. No other crate may depend on `cpal` ([ADR-0009](../adrs/0009-audio-device-i-o-uses-cpal-behind-our-own.md)).
 Each platform crate has its own `cpal` code; the ring below is the only device code they share, and
-it belongs in `audio_buffers` ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
+it is `audio_buffers::SampleRing` ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
 
 On macOS, a duplex stream is a `cpal` input stream and output stream on the same device. The input
 callback pushes samples into a lock-free ring of 4 buffers; the output callback takes one buffer's worth

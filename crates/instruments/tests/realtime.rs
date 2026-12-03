@@ -600,11 +600,13 @@ fn passage_hash(
 
 /// What [`passage_hash`] gave with no noise chain sounding, once envelopes were drawn
 /// (ADR-0182), in a debug build on macOS (the CI platform) with the pinned toolchain.
-/// Optimisation and the toolchain change the float bits, so a release build skips the
-/// comparison.
+/// Optimisation, the toolchain and the system's maths functions change the float bits, so a release
+/// build and other systems skip the comparison.
+#[cfg(target_os = "macos")]
 const PASSAGE_HASH: u64 = 6_423_514_124_176_779_204;
 
 #[test]
+#[cfg(target_os = "macos")]
 #[cfg_attr(not(debug_assertions), ignore = "the hash is of a debug build")]
 fn test_passage_plays_as_before() -> TestResult {
     assert_eq!(passage_hash(&[], &[])?, PASSAGE_HASH);
@@ -626,15 +628,15 @@ const NOISE_MOVED: &[(&str, f32)] = &[
 ];
 
 #[test]
-#[cfg_attr(not(debug_assertions), ignore = "the hash is of a debug build")]
 fn test_noise_at_level_zero_plays_as_before_whatever_its_settings() -> TestResult {
-    assert_eq!(passage_hash(NOISE_MOVED, &noise_drawn())?, PASSAGE_HASH);
+    let plain = passage_hash(&[], &[])?;
+    assert_eq!(passage_hash(NOISE_MOVED, &noise_drawn())?, plain);
     assert_ne!(
         passage_hash(
             &[NOISE_MOVED, &[("noise level", 0.5)]].concat(),
             &noise_drawn()
         )?,
-        PASSAGE_HASH
+        plain
     );
     Ok(())
 }
