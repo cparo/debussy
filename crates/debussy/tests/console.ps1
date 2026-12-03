@@ -13,8 +13,12 @@ echo a batch file sees %errorlevel%
     cmd /c run.bat
     Write-Host -NoNewline 'from PowerShell: '
     foreach ($arguments in 'Song.debussy --export powershell.wav', '--bogus') {
-        $run = Start-Process $env:DEBUSSY_EXE $arguments -NoNewWindow -PassThru
-        $null = $run.Handle
+        # In this console, as `Start-Process -NoNewWindow` does, which loses the exit code of a
+        # program that ends at once.
+        $start = New-Object Diagnostics.ProcessStartInfo $env:DEBUSSY_EXE, $arguments
+        $start.UseShellExecute = $false
+        $start.WorkingDirectory = $env:DEBUSSY_DIR
+        $run = [Diagnostics.Process]::Start($start)
         if (-not $run.WaitForExit(60000)) { $run.Kill(); throw 'it did not end' }
         Write-Host "PowerShell sees $($run.ExitCode)"
     }
