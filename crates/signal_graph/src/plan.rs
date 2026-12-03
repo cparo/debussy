@@ -385,7 +385,7 @@ fn run_steps(
 }
 
 /// Sums or merges every feed into slot `index`'s inputs over `start..start + frames`, and flushes
-/// the sums: no node, and no feedback delay, is given a subnormal sample (ADR-0196).
+/// the sums: no node, and no feedback delay, is given a subnormal sample (ADR-0197).
 fn gather(slots: &mut [Slot], index: usize, start: usize, frames: usize, overflows: &AtomicU64) {
     // Taking the vectors leaves empty ones, which neither allocate nor free.
     let mut inputs = std::mem::take(&mut slots[index].inputs);

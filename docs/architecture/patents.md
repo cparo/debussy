@@ -64,4 +64,7 @@ sensitivities, without formant weighting or switched oscillator segments
 envelopes: drawn Bézier envelopes with one sustain anchor splitting gate-on and gate-off parts, a
 linearly fading offset on early release and retrigger, Bézier keyboard level and rate curves over
 note number, and baked piecewise-linear tables, without coincident anchors or sustain loops
-([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)).
+([ADR-0182](../adrs/0182-synth-envelopes-and-fm-key-scaling-are-drawn-b.md)), and flushing decayed
+values: replacing a sample below a fixed threshold with 0 in recursive state, node inputs and stored
+audio, without added noise or offset, processor flush modes or silence detection
+([ADR-0196](../adrs/0196-decayed-state-is-flushed-to-zero-in-the-dsp-code.md)).

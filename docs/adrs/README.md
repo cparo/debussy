@@ -219,4 +219,6 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0193](0193-saving-on-windows-syncs-files-but-not-folders-and.md) | Saving on Windows syncs files but not folders, and waits for files held briefly | Accepted | [Saving](../architecture/project.md#saving) |
 | [ADR-0194](0194-one-file-name-rule-holds-on-every-system-and-an.md) | One file name rule holds on every system, and an archive's project name is cleaned on unpack | Accepted | [File names](../architecture/project.md#file-names) |
 | [ADR-0195](0195-held-files-are-waited-for-one-second-and-the-disk.md) | Held files are waited for one second, and the disk decides which names are one file | Accepted | [File names](../architecture/project.md#file-names) |
+| [ADR-0196](0196-decayed-state-is-flushed-to-zero-in-the-dsp-code.md) | Decayed state is flushed to zero in the DSP code, not by the processor's flush-to-zero mode | Accepted | [Subnormal floats](../architecture/engine.md#subnormal-floats) |
+| [ADR-0197](0197-every-sample-below-1e-30-is-flushed-in-filters.md) | Every sample below 1e-30 is flushed in filters, delay lines, node inputs and loaded audio | Accepted | [Subnormal floats](../architecture/engine.md#subnormal-floats) |
 

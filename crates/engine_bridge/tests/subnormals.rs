@@ -11,8 +11,8 @@
 //! ```
 //!
 //! A tail from full scale takes from seconds to minutes to reach the subnormals, so a tail here
-//! starts from a signal already close to them: every effect but the amplifier and the dynamics
-//! gain is linear, so the tail is the same one, entered later.
+//! starts from a signal already close to them. One test times tails from full scale, to show that
+//! the shortcut changes nothing.
 
 use std::collections::BTreeMap;
 use std::error::Error as StdError;

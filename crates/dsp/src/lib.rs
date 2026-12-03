@@ -21,7 +21,7 @@
 //!   or limiter, and [`DelayLine`] for lookahead (ADR-0099).
 //! - `delay`: [`TapDelay`], a delay line read at any whole-frame tap, or at a fractional one by
 //!   linear or cubic Hermite interpolation, and [`hermite`], the 4-point Hermite kernel itself.
-//! - `flush`: [`flush`], which keeps decaying state out of the subnormal floats (ADR-0196).
+//! - `flush`: [`flush`], which keeps decaying state out of the subnormal floats (ADR-0197).
 //! - `resample`: [`Resampler`], exact rational polyphase sample-rate conversion (ADR-0036).
 //! - `oscillator`: [`Oscillator`], saw, pulse and triangle waves band-limited by a [`MinBlep`]
 //!   table and a sine, and [`note_to_hz`] (ADR-0148).
