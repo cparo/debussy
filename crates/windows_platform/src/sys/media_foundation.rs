@@ -1,11 +1,10 @@
 //! Media Foundation itself: its functions, found when first used, and what reading and writing
 //! share.
 //!
-//! Its libraries are loaded by [`library`] and never linked. Windows N editions do not have them,
+//! Its libraries are loaded by [`Library::load`] and never linked. Windows N editions do not have them,
 //! and a program that is linked to a missing library does not start.
 
 use std::ffi::{OsString, c_void};
-use std::fmt;
 use std::mem::transmute;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -22,56 +21,14 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{CoIncrementMTAUsage, IStream};
 use windows::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-    GetModuleFileNameW, GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32,
-    LoadLibraryExW,
+    GetModuleFileNameW, GetModuleHandleExW,
 };
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-use windows::core::{GUID, HRESULT, Interface, PCSTR, PCWSTR, s, w};
+use windows::core::{GUID, HRESULT, Interface, PCWSTR, s, w};
 
-/// A failed Windows call: what was being done, and what Windows said.
-#[derive(Debug, Clone)]
-pub(crate) struct Failure {
-    /// What failed.
-    call: &'static str,
-    /// Windows' own error, or the reason given here.
-    reason: String,
-}
+use super::failure::{Context, Failure};
+use super::library::{Address, Library};
 
-impl Failure {
-    /// A failure of `call` that Windows did not report itself.
-    pub(super) fn new(call: &'static str, reason: impl Into<String>) -> Self {
-        Failure {
-            call,
-            reason: reason.into(),
-        }
-    }
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} failed: {}", self.call, self.reason)
-    }
-}
-
-impl std::error::Error for Failure {}
-
-/// Names the call behind a Windows error.
-pub(super) trait Context<T> {
-    /// This result, with its error as the [`Failure`] of `call`.
-    fn during(self, call: &'static str) -> Result<T, Failure>;
-}
-
-impl<T> Context<T> for windows::core::Result<T> {
-    fn during(self, call: &'static str) -> Result<T, Failure> {
-        self.map_err(|e| {
-            let code = e.code().0 as u32;
-            Failure::new(call, format!("{} ({code:#010X})", e.message().trim()))
-        })
-    }
-}
-
-/// A function's address, before its signature is known.
-type Address = unsafe extern "system" fn() -> isize;
 /// A function that makes a COM object. The last argument of this and the rest is where to put it.
 type Make = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 /// One given the number of items to make room for.
@@ -101,22 +58,6 @@ pub(super) struct Api {
     sink_writer: MakeAtUrl,
 }
 
-/// Loads the system library `name`, from the system folder only.
-fn library(name: PCWSTR) -> Result<HMODULE, Failure> {
-    // SAFETY: `name` is a constant, zero-ended string. Only the system folder is searched,
-    // so the library is Windows' own, and running its start-up code is as safe as if it were
-    // linked.
-    unsafe { LoadLibraryExW(name, None, LOAD_LIBRARY_SEARCH_SYSTEM32) }
-        .during("loading Media Foundation")
-}
-
-/// The address of `name` in `library`.
-fn function(library: HMODULE, name: PCSTR) -> Result<Address, Failure> {
-    // SAFETY: `library` is loaded, and is never freed; `name` is a constant, zero-ended string.
-    unsafe { GetProcAddress(library, name) }
-        .ok_or_else(|| Failure::new("finding a Media Foundation function", "it is missing"))
-}
-
 /// Makes a COM object with `make`, which is given where to put it.
 fn created<T: Interface>(
     call: &'static str,
@@ -136,12 +77,14 @@ impl Api {
     /// Loads Media Foundation, starts it without its network code, and limits it to approved
     /// components. It stays loaded and started until the process ends.
     fn start() -> Result<Api, Failure> {
-        let platform = library(w!("mfplat.dll"))?;
-        let read_write = library(w!("mfreadwrite.dll"))?;
+        const LOADING: &str = "loading Media Foundation";
+        let platform = Library::load(w!("mfplat.dll"), LOADING)?;
+        let read_write = Library::load(w!("mfreadwrite.dll"), LOADING)?;
         /// The function `$name` of `$library`, as a `$signature`.
         macro_rules! find {
             ($library:expr, $name:literal, $signature:ty) => {{
-                let address = function($library, s!($name))?;
+                let address =
+                    $library.function(s!($name), "finding a Media Foundation function")?;
                 // SAFETY: `address` is that of the function named, and `$signature` is its
                 // documented signature, with interface pointers as `*mut c_void`.
                 unsafe { transmute::<Address, $signature>(address) }

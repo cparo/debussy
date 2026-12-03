@@ -18,12 +18,39 @@ pub struct DeviceInfo {
     pub input_channels: u16,
     /// Output channels; 0 for an input-only device.
     pub output_channels: u16,
-    /// Sample rates it can run at, in hertz, ascending.
+    /// Sample rates it can be opened at, in hertz, ascending.
     pub sample_rates: Vec<u32>,
-    /// The smallest and largest buffer sizes it accepts, in frames.
+    /// The rate the device itself keeps to, in hertz, if the system converts a stream at any other
+    /// rate for it; `None` if it runs at the rate it is opened at.
+    pub native_rate: Option<u32>,
+    /// The smallest and largest buffer sizes it accepts, in frames: at [`DeviceInfo::native_rate`]
+    /// if there is one, and at any rate if not. See [`DeviceInfo::buffer_near`].
     pub buffer_frames: (u32, u32),
     /// Whether it is the system's default device.
     pub is_default: bool,
+}
+
+impl DeviceInfo {
+    /// The buffer size it accepts at `sample_rate` that is nearest to `wanted`, in frames. When the
+    /// system converts, a buffer lasts as long at every rate, so its frames are in proportion.
+    pub fn buffer_near(&self, wanted: u32, sample_rate: u32) -> u32 {
+        let (min, max) = self.buffer_frames;
+        let at_rate = |frames: u32| match self.native_rate {
+            Some(native) if native > 0 => {
+                let (native, rate) = (u64::from(native), u64::from(sample_rate));
+                let scaled = (u64::from(frames) * rate + native / 2) / native;
+                u32::try_from(scaled).unwrap_or(u32::MAX).max(1)
+            }
+            _ => frames,
+        };
+        let min = at_rate(min);
+        wanted.clamp(min, at_rate(max).max(min))
+    }
+
+    /// The rate the system converts a stream at `sample_rate` to for this device, if it does.
+    pub fn converts_to(&self, sample_rate: u32) -> Option<u32> {
+        self.native_rate.filter(|&native| native != sample_rate)
+    }
 }
 
 /// How to open a stream. Input and output are on the same device.
@@ -33,7 +60,8 @@ pub struct StreamConfig {
     pub device: DeviceId,
     /// Frames per second.
     pub sample_rate: u32,
-    /// Frames per callback.
+    /// Frames per callback: the most one is given. A running stream's is how many the device takes
+    /// at a time, which may be more.
     pub buffer_frames: u32,
     /// Input channels to open; 0 for none.
     pub input_channels: u16,
@@ -75,10 +103,40 @@ pub trait AudioCallback: Send + 'static {
     fn process(&mut self, buffers: Buffers<'_>);
 }
 
+/// Fills `output`, `channels` interleaved, from `callback` in blocks of at most `max_frames`, for a
+/// platform whose own buffers can be larger than the one it was opened with. Nothing is allocated.
+/// `host_nanos` is the host clock at the first frame; each block is given its own first frame's.
+pub fn fill_in_blocks(
+    callback: &mut dyn AudioCallback,
+    output: &mut [f32],
+    channels: usize,
+    max_frames: usize,
+    sample_rate: u32,
+    host_nanos: u64,
+) {
+    let (channels, max_frames) = (channels.max(1), max_frames.max(1));
+    let (whole, rest) = output.split_at_mut(output.len() - output.len() % channels);
+    rest.fill(0.0);
+    let mut done = 0_u64;
+    for block in whole.chunks_mut(max_frames.saturating_mul(channels)) {
+        let frames = block.len() / channels;
+        let offset = done.saturating_mul(1_000_000_000) / u64::from(sample_rate.max(1));
+        callback.process(Buffers {
+            input: &[],
+            output: block,
+            input_channels: 0,
+            output_channels: channels,
+            frames,
+            host_nanos: host_nanos.saturating_add(offset),
+        });
+        done += frames as u64;
+    }
+}
+
 /// A running stream. Dropping it stops the stream and drops its callback off the real-time
 /// thread.
 pub trait AudioStream: Send {
-    /// The configuration it runs with.
+    /// The configuration it runs with; its buffer size is the device's own.
     fn config(&self) -> &StreamConfig;
     /// The device's reported latencies.
     fn latency(&self) -> Latency;
@@ -106,4 +164,68 @@ pub trait AudioDevices: Send + Sync {
         config: &StreamConfig,
         callback: Box<dyn AudioCallback>,
     ) -> Result<Box<dyn AudioStream>, Error>;
+
+    /// Like [`AudioDevices::open`], for the default output device, opened because it is the default
+    /// and not because the user chose it. Where the platform can tell, the stream stops with
+    /// [`Error::StreamStopped`] when another device becomes the default.
+    ///
+    /// # Errors
+    ///
+    /// As [`AudioDevices::open`].
+    fn open_default(
+        &self,
+        config: &StreamConfig,
+        callback: Box<dyn AudioCallback>,
+    ) -> Result<Box<dyn AudioStream>, Error> {
+        self.open(config, callback)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(native_rate: Option<u32>, buffer_frames: (u32, u32)) -> DeviceInfo {
+        DeviceInfo {
+            id: DeviceId("a".into()),
+            name: "A".into(),
+            input_channels: 0,
+            output_channels: 2,
+            sample_rates: vec![44_100, 48_000, 96_000],
+            native_rate,
+            buffer_frames,
+            is_default: true,
+        }
+    }
+
+    #[test]
+    fn test_buffer_near_of_a_device_that_changes_rate_is_the_same_at_each() {
+        let info = info(None, (32, 1024));
+        for rate in [44_100, 96_000] {
+            assert_eq!(info.buffer_near(128, rate), 128);
+            assert_eq!(info.buffer_near(16, rate), 32);
+            assert_eq!(info.buffer_near(4096, rate), 1024);
+        }
+        assert_eq!(info.converts_to(44_100), None);
+    }
+
+    #[test]
+    fn test_buffer_near_of_a_converted_device_lasts_as_long_at_each_rate() {
+        let shared = info(Some(48_000), (480, 480));
+        assert_eq!(shared.buffer_near(128, 48_000), 480);
+        assert_eq!(shared.buffer_near(128, 44_100), 441);
+        assert_eq!(shared.buffer_near(128, 96_000), 960);
+        assert_eq!(shared.converts_to(48_000), None);
+        assert_eq!(shared.converts_to(44_100), Some(48_000));
+        // A period that is no whole number of milliseconds, as some hardware has.
+        assert_eq!(info(Some(44_100), (448, 448)).buffer_near(128, 48_000), 488);
+    }
+
+    #[test]
+    fn test_buffer_near_survives_an_impossible_range() {
+        assert_eq!(info(None, (512, 64)).buffer_near(128, 48_000), 512);
+        assert_eq!(info(Some(0), (480, 480)).buffer_near(128, 48_000), 480);
+        let huge = info(Some(8_000), (0, u32::MAX));
+        assert_eq!(huge.buffer_near(128, 384_000), 128);
+    }
 }

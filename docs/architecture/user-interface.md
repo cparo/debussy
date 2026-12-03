@@ -250,4 +250,6 @@ gone (the stream stopped with an error, or has not called back for 500 ms), the 
 from the project, keeping the playhead, mono listening and armed tracks, and runs on the remembered
 device if present, else the default output; the gone device leaves the list, and any device present
 can be chosen afterwards. A take being recorded then is kept and placed as usual
-([ADR-0081](../adrs/0081-a-lost-audio-device-s-engine-is-rebuilt-from-the.md)).
+([ADR-0081](../adrs/0081-a-lost-audio-device-s-engine-is-rebuilt-from-the.md)). When the system converts the
+project's rate for a device, the device menu says what rate it is converted to, and the status line
+does when that device starts to be used ([ADR-0202](../adrs/0202-windows-audio-runs-in-shared-mode-at-its-own.md)).

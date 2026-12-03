@@ -42,6 +42,9 @@ pub struct DeviceChoice {
     pub id: String,
     /// Its name, for display.
     pub name: String,
+    /// The rate, in hertz, that the system converts the project's audio to for this device; `None`
+    /// if it plays as it is.
+    pub converts_to: Option<u32>,
 }
 
 impl std::fmt::Display for DeviceChoice {

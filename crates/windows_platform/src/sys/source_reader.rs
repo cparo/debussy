@@ -15,10 +15,9 @@ use windows::core::{HSTRING, Interface, PCWSTR};
 
 use platform_interfaces::CodecFormat;
 
+use super::failure::{Context, Failure};
 use super::file_stream::FileStream;
-use super::media_foundation::{
-    Api, Context, Failure, check_transforms, guid, system_library_of, u32_of,
-};
+use super::media_foundation::{Api, check_transforms, guid, system_library_of, u32_of};
 
 /// The most streams looked at in one file.
 const MAX_STREAMS: u32 = 64;

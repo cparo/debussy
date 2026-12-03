@@ -114,6 +114,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Compressed audio codecs](platform.md#compressed-audio-codecs)
   - [Folders](platform.md#folders)
   - [Audio device I/O](platform.md#audio-device-io)
+  - [Windows audio output](platform.md#windows-audio-output)
   - [MIDI devices](platform.md#midi-devices)
   - [App bundle](platform.md#app-bundle)
   - [Releases](platform.md#releases)

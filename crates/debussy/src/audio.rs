@@ -23,7 +23,7 @@ use platform_interfaces::{
 use crate::project::MAX_BLOCK;
 
 /// The buffer size asked of the device, in frames: the engine's default (ADR-0007) or the
-/// nearest the device allows.
+/// nearest the device allows, such as the period of a system that mixes (ADR-0202).
 const PREFERRED_BUFFER: u32 = 128;
 
 /// How long to wait for a running callback to hand the processor back.
@@ -108,6 +108,8 @@ struct Running {
     release: Arc<AtomicBool>,
     back: Consumer<Processor>,
     device: String,
+    /// Whether it was opened because it is the default output, not because the user chose it.
+    as_default: bool,
     /// Why the stream stopped, once it has (its device gone); it never calls back again.
     lost: Option<String>,
     /// The callback count, the count last seen, and when it last changed.
@@ -149,7 +151,9 @@ impl AudioOutput {
             parked: Some(processor),
             input: false,
         };
-        let result = output.choose(preferred).and_then(|id| output.open(&id));
+        let result = output
+            .choose(preferred)
+            .and_then(|(id, as_default)| output.open(&id, as_default));
         (output, result)
     }
 
@@ -168,23 +172,32 @@ impl AudioOutput {
         self.running.as_ref().map(|r| r.device.as_str())
     }
 
-    /// Moves the engine to the device with id `id`; on failure, back to the previous one.
+    /// Moves the engine to the device with id `id`, which the user chose; on failure, back to the
+    /// previous one.
     ///
     /// # Errors
     ///
     /// If the new device cannot be opened (the old one is reopened), or the running stream
     /// does not hand the processor back.
     pub fn switch(&mut self, id: &str) -> Result<()> {
+        self.reopen(id, false)
+    }
+
+    /// [`AudioOutput::switch`], for a device opened `as_default` or by choice.
+    fn reopen(&mut self, id: &str, as_default: bool) -> Result<()> {
         if self.is_lost() {
             bail!("the audio engine was lost with its device; it must be rebuilt");
         }
-        let previous = self.current().map(str::to_owned);
+        let previous = self
+            .running
+            .as_ref()
+            .map(|r| (r.device.clone(), r.as_default));
         self.stop()?;
-        match self.open(id) {
+        match self.open(id, as_default) {
             Ok(()) => Ok(()),
             Err(error) => {
-                if let Some(previous) = previous {
-                    let _ = self.open(&previous);
+                if let Some((previous, as_default)) = previous {
+                    let _ = self.open(&previous, as_default);
                 }
                 Err(error)
             }
@@ -203,8 +216,12 @@ impl AudioOutput {
             return Ok(());
         }
         self.input = input;
-        match self.current().map(str::to_owned) {
-            Some(id) => self.switch(&id),
+        let current = self
+            .running
+            .as_ref()
+            .map(|r| (r.device.clone(), r.as_default));
+        match current {
+            Some((id, as_default)) => self.reopen(&id, as_default),
             None => Ok(()),
         }
     }
@@ -238,20 +255,20 @@ impl AudioOutput {
         })
     }
 
-    /// `preferred` if present, else the default output device.
-    fn choose(&self, preferred: Option<&str>) -> Result<String> {
+    /// `preferred` if present, else the default output device, and whether it is that.
+    fn choose(&self, preferred: Option<&str>) -> Result<(String, bool)> {
         let devices = self.devices.devices()?;
         if let Some(id) = preferred
             && devices
                 .iter()
                 .any(|d| d.id.0 == id && d.output_channels > 0)
         {
-            return Ok(id.to_owned());
+            return Ok((id.to_owned(), false));
         }
         devices
             .into_iter()
             .find(|d| d.is_default && d.output_channels > 0)
-            .map(|d| d.id.0)
+            .map(|d| (d.id.0, true))
             .ok_or_else(|| anyhow!("no default audio output device"))
     }
 
@@ -277,8 +294,8 @@ impl AudioOutput {
         }
     }
 
-    /// Opens device `id` with the parked processor.
-    fn open(&mut self, id: &str) -> Result<()> {
+    /// Opens device `id` with the parked processor: `as_default`, or because the user chose it.
+    fn open(&mut self, id: &str, as_default: bool) -> Result<()> {
         let device = self
             .devices
             .devices()?
@@ -295,8 +312,9 @@ impl AudioOutput {
         if self.parked.is_none() {
             bail!("the engine is not available");
         }
-        let (min, max) = device.buffer_frames;
-        let buffer = PREFERRED_BUFFER.clamp(min, max.min(MAX_BLOCK as u32));
+        let buffer = device
+            .buffer_near(PREFERRED_BUFFER, self.sample_rate)
+            .min(MAX_BLOCK as u32);
         let config = StreamConfig {
             device: DeviceId(device.id.0.clone()),
             sample_rate: self.sample_rate,
@@ -323,7 +341,12 @@ impl AudioOutput {
             right: vec![0.0; buffer as usize],
             sample_rate: self.sample_rate,
         };
-        match self.devices.open(&config, Box::new(callback)) {
+        let opened = if as_default {
+            self.devices.open_default(&config, Box::new(callback))
+        } else {
+            self.devices.open(&config, Box::new(callback))
+        };
+        match opened {
             Ok(stream) => {
                 // Hand the processor over now that the stream runs; the queue is empty.
                 if let Some(processor) = self.parked.take()
@@ -336,6 +359,7 @@ impl AudioOutput {
                     release,
                     back,
                     device: device.id.0,
+                    as_default,
                     lost: None,
                     reported: false,
                     beats,
@@ -377,8 +401,8 @@ impl AudioOutput {
         // A lost stream never calls back, so this does not wait on the real-time thread.
         self.running = None;
         self.parked = Some(processor);
-        let id = self.choose(preferred)?;
-        self.open(&id)
+        let (id, as_default) = self.choose(preferred)?;
+        self.open(&id, as_default)
     }
 
     /// Records an error that has stopped the running stream, or that it has stopped calling back
@@ -487,6 +511,7 @@ mod tests {
                 input_channels: 0,
                 output_channels: 2,
                 sample_rates: vec![48_000],
+                native_rate: None,
                 buffer_frames: (32, 1024),
                 is_default: true,
             }])
@@ -523,6 +548,113 @@ mod tests {
         audio.adopt(processor()?, None).map_err(|e| e.to_string())?;
         assert_eq!(audio.current(), Some("stalled"));
         assert!(!audio.is_lost());
+        Ok(())
+    }
+
+    /// Two devices of a system that mixes at 48 kHz in periods of 10 ms, and converts. Notes each
+    /// stream opened, and whether it was as the default.
+    #[derive(Clone, Default)]
+    struct MixingDevices {
+        opened: Arc<std::sync::Mutex<Vec<(StreamConfig, bool)>>>,
+    }
+
+    impl MixingDevices {
+        fn note(
+            &self,
+            config: &StreamConfig,
+            as_default: bool,
+            callback: Box<dyn AudioCallback>,
+        ) -> Result<Box<dyn AudioStream>, platform_interfaces::Error> {
+            if let Ok(mut opened) = self.opened.lock() {
+                opened.push((config.clone(), as_default));
+            }
+            // Runs the callback, so that the processor is handed back.
+            let fake = FakeDevices::new();
+            let stream = StreamConfig {
+                device: DeviceId("fake".into()),
+                sample_rate: 48_000,
+                ..config.clone()
+            };
+            fake.open(&stream, callback)
+        }
+
+        /// The name, buffer size and `as_default` of the last stream opened.
+        fn last(&self) -> Option<(String, u32, bool)> {
+            let opened = self.opened.lock().ok()?;
+            let (config, as_default) = opened.last()?;
+            Some((config.device.0.clone(), config.buffer_frames, *as_default))
+        }
+    }
+
+    impl AudioDevices for MixingDevices {
+        fn devices(&self) -> Result<Vec<DeviceInfo>, platform_interfaces::Error> {
+            Ok(["default", "other"]
+                .map(|name| DeviceInfo {
+                    id: DeviceId(name.into()),
+                    name: name.into(),
+                    input_channels: 0,
+                    output_channels: 2,
+                    sample_rates: vec![44_100, 48_000, 96_000, 192_000],
+                    native_rate: Some(48_000),
+                    buffer_frames: (480, 480),
+                    is_default: name == "default",
+                })
+                .into())
+        }
+
+        fn open(
+            &self,
+            config: &StreamConfig,
+            callback: Box<dyn AudioCallback>,
+        ) -> Result<Box<dyn AudioStream>, platform_interfaces::Error> {
+            self.note(config, false, callback)
+        }
+
+        fn open_default(
+            &self,
+            config: &StreamConfig,
+            callback: Box<dyn AudioCallback>,
+        ) -> Result<Box<dyn AudioStream>, platform_interfaces::Error> {
+            self.note(config, true, callback)
+        }
+    }
+
+    #[test]
+    fn test_a_mixing_system_is_asked_for_its_period_at_the_project_rate()
+    -> Result<(), Box<dyn Error>> {
+        // At 192 kHz a period is 1920 frames, more than the engine's largest block.
+        for (rate, frames) in [(44_100, 441), (48_000, 480), (96_000, 960), (192_000, 1024)] {
+            let devices = MixingDevices::default();
+            let (_audio, started) =
+                AudioOutput::start(Box::new(devices.clone()), rate, processor()?, None);
+            started.map_err(|e| e.to_string())?;
+            assert_eq!(devices.last(), Some(("default".into(), frames, true)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_only_a_device_the_user_did_not_choose_follows_the_default() -> Result<(), Box<dyn Error>>
+    {
+        let devices = MixingDevices::default();
+        let (mut audio, started) = AudioOutput::start(
+            Box::new(devices.clone()),
+            48_000,
+            processor()?,
+            Some("unplugged since"),
+        );
+        started.map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("default".into(), 480, true)));
+        // Reopening it for its inputs keeps that.
+        audio.set_input(true).map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("default".into(), 480, true)));
+        audio.switch("other").map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("other".into(), 480, false)));
+        audio.set_input(false).map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("other".into(), 480, false)));
+        // Chosen, even though it is the default.
+        audio.switch("default").map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("default".into(), 480, false)));
         Ok(())
     }
 }

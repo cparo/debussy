@@ -69,6 +69,7 @@ impl FakeDevices {
                 input_channels: 2,
                 output_channels: 2,
                 sample_rates: vec![44_100, 48_000, 88_200, 96_000],
+                native_rate: None,
                 buffer_frames: (32, 1024),
                 is_default: true,
             },

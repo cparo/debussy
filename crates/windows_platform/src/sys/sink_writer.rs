@@ -9,8 +9,9 @@ use windows::Win32::Media::MediaFoundation::{
 };
 use windows::core::Interface;
 
+use super::failure::{Context, Failure};
 use super::file_stream::FileStream;
-use super::media_foundation::{Api, Context, Failure, check_transforms, set_guid, set_u32};
+use super::media_foundation::{Api, check_transforms, set_guid, set_u32};
 
 /// Windows' own encoders' libraries.
 const ENCODERS: [&str; 2] = ["mfaacenc.dll", "msflacencoder.dll"];
