@@ -39,6 +39,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo xtask precommit
       - run: cargo build --workspace
+      # Temporary: prints the fixtures made on Windows, to be committed with this step's removal.
+      - shell: bash
+        run: |
+          cargo test -p project_storage --test portable -- --ignored
+          cd crates/project_storage/tests/fixtures
+          find windows -type f | xargs -d '\n' ls -l
+          tar czf ../windows.tgz windows
+          sha256sum ../windows.tgz
+          base64 -w 200 ../windows.tgz | sed 's/^/FIXTURE:/'
+          rm -rf windows
       - run: cargo test --workspace --no-fail-fast
 
   windows-msrv:
