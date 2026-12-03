@@ -87,8 +87,15 @@ impl SourceReader {
             .ok_or_else(|| Failure::new("IMFSourceResolver", "it made nothing"))?
             .cast()
             .during("IMFMediaSource")?;
-        system_library_of(&source)?;
-        let reader = api.source_reader(&source)?;
+        // The reader shuts its source down when it goes. Without one, that has to be done here, or
+        // the source never lets go of the file.
+        let reader = system_library_of(&source)
+            .and_then(|_| api.source_reader(&source))
+            .inspect_err(|_| {
+                // SAFETY: the source is live, and nothing else uses it. The file is refused, so
+                // a failure to shut down changes nothing.
+                let _ = unsafe { source.Shutdown() };
+            })?;
         let stream = only_audio_stream(&reader, format)?;
         // SAFETY: the reader is live; no pointer is passed.
         unsafe { reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false) }

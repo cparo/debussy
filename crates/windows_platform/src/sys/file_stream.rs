@@ -17,16 +17,22 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface};
 
-/// A file shared with Media Foundation, which may use it from its own threads.
-#[derive(Debug, Clone)]
-pub(crate) struct FileStream {
-    shared: Arc<Mutex<Shared>>,
+/// A file shared with Media Foundation, which may use it from its own threads. Dropping this closes
+/// the file, though Media Foundation may keep its streams for longer: they fail from then on.
+#[derive(Debug)]
+pub(crate) struct FileStream(Arc<Stream>);
+
+/// What [`FileStream`] and its COM streams share.
+#[derive(Debug)]
+struct Stream {
+    shared: Mutex<Shared>,
     writable: bool,
 }
 
 #[derive(Debug)]
 struct Shared {
-    file: File,
+    /// `None` once closed.
+    file: Option<File>,
     /// The first error of the file itself, which Media Foundation reports less plainly.
     error: Option<io::Error>,
 }
@@ -43,25 +49,24 @@ impl FileStream {
     }
 
     fn new(file: File, writable: bool) -> Self {
-        let shared = Shared { file, error: None };
-        FileStream {
-            shared: Arc::new(Mutex::new(shared)),
-            writable,
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+        let shared = Mutex::new(Shared {
+            file: Some(file),
+            error: None,
+        });
+        FileStream(Arc::new(Stream { shared, writable }))
     }
 
     /// Runs `f` on the file, which nothing else uses meanwhile.
-    pub(crate) fn with_file<T>(&self, f: impl FnOnce(&mut File) -> T) -> T {
-        f(&mut self.lock().file)
+    pub(crate) fn with_file<T, E: From<io::Error>>(
+        &self,
+        f: impl FnOnce(&mut File) -> Result<T, E>,
+    ) -> Result<T, E> {
+        f(self.0.lock().file()?)
     }
 
     /// The first error reading or writing the file met, once.
     pub(crate) fn take_error(&self) -> Option<io::Error> {
-        self.lock().error.take()
+        self.0.lock().error.take()
     }
 
     /// The COM stream over the same file.
@@ -69,11 +74,32 @@ impl FileStream {
         let stream = Box::new(ComStream {
             methods: &METHODS,
             references: AtomicU32::new(1),
-            file: self.clone(),
+            file: Arc::clone(&self.0),
         });
         // SAFETY: the object starts with a pointer to `IStream`'s methods, as its interface pointer
         // must, and the one reference it counts is the one given away here.
         unsafe { IStream::from_raw(Box::into_raw(stream).cast()) }
+    }
+}
+
+impl Drop for FileStream {
+    fn drop(&mut self) {
+        self.0.lock().file = None;
+    }
+}
+
+impl Stream {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Shared {
+    /// The file, unless it is closed.
+    fn file(&mut self) -> io::Result<&mut File> {
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the file is closed"))
     }
 }
 
@@ -98,7 +124,7 @@ struct ComStream {
     /// First, where COM looks for it.
     methods: &'static IStream_Vtbl,
     references: AtomicU32,
-    file: FileStream,
+    file: Arc<Stream>,
 }
 
 static METHODS: IStream_Vtbl = IStream_Vtbl {
@@ -127,9 +153,9 @@ static METHODS: IStream_Vtbl = IStream_Vtbl {
 /// # Safety
 ///
 /// `this` must be the pointer COM passed to one of [`METHODS`], used only until that returns.
-unsafe fn file<'a>(this: *mut c_void) -> &'a FileStream {
+unsafe fn file<'a>(this: *mut c_void) -> &'a Stream {
     // SAFETY: COM passes the pointer the object was made with, and its caller holds a reference,
-    // so the object lives until the method returns. It is only ever shared: `FileStream` is `Sync`.
+    // so the object lives until the method returns. It is only ever shared: `Stream` is `Sync`.
     unsafe { &(*this.cast::<ComStream>()).file }
 }
 
@@ -193,7 +219,7 @@ unsafe extern "system" fn read(
     };
     // SAFETY: `this` is COM's.
     let mut shared = unsafe { file(this) }.lock();
-    let (done, result) = match fill(&mut shared.file, bytes) {
+    let (done, result) = match shared.file().and_then(|f| fill(f, bytes)) {
         Ok(n) if n == bytes.len() => (n, S_OK),
         Ok(n) => (n, S_FALSE),
         Err(e) => {
@@ -225,7 +251,7 @@ unsafe extern "system" fn write(
     // SAFETY: the caller passes `length` readable bytes at `from`, unchanged during the call.
     let bytes = unsafe { std::slice::from_raw_parts(from.cast::<u8>(), length as usize) };
     let mut shared = file.lock();
-    let (done, result) = match shared.file.write_all(bytes) {
+    let (done, result) = match shared.file().and_then(|f| f.write_all(bytes)) {
         Ok(()) => (length, S_OK),
         Err(e) => {
             shared.error.get_or_insert(e);
@@ -255,7 +281,7 @@ unsafe extern "system" fn seek(
     // SAFETY: `this` is COM's.
     let file = unsafe { file(this) };
     // A seek to before the start is the caller's mistake, not a fault of the file.
-    let Ok(now) = file.with_file(|f| f.seek(to)) else {
+    let Ok(now) = file.lock().file().and_then(|f| f.seek(to)) else {
         return STG_E_INVALIDFUNCTION;
     };
     if !position.is_null() {
@@ -272,7 +298,7 @@ unsafe extern "system" fn set_size(this: *mut c_void, size: u64) -> HRESULT {
         return STG_E_ACCESSDENIED;
     }
     let mut shared = file.lock();
-    if let Err(e) = shared.file.set_len(size) {
+    if let Err(e) = shared.file().and_then(|f| f.set_len(size)) {
         shared.error.get_or_insert(e);
         return STG_E_WRITEFAULT;
     }
@@ -309,7 +335,7 @@ unsafe extern "system" fn stat(this: *mut c_void, answer: *mut STATSTG, _: u32) 
     }
     // SAFETY: `this` is COM's.
     let file = unsafe { file(this) };
-    let Ok(metadata) = file.with_file(|f| f.metadata()) else {
+    let Ok(metadata) = file.lock().file().and_then(|f| f.metadata()) else {
         return STG_E_READFAULT;
     };
     let stat = STATSTG {
@@ -353,13 +379,13 @@ mod tests {
         std::fs::write(&path, b"")?;
         let stream = FileStream::reading(File::open(&path)?);
         let com = stream.to_com();
-        assert_eq!(Arc::strong_count(&stream.shared), 2);
+        assert_eq!(Arc::strong_count(&stream.0), 2);
         let base: ISequentialStream = com.cast()?;
         assert!(com.cast::<windows::Win32::System::Com::IPersist>().is_err());
         drop(com);
-        assert_eq!(Arc::strong_count(&stream.shared), 2);
+        assert_eq!(Arc::strong_count(&stream.0), 2);
         drop(base);
-        assert_eq!(Arc::strong_count(&stream.shared), 1);
+        assert_eq!(Arc::strong_count(&stream.0), 1);
         drop(stream);
         std::fs::remove_file(&path)?;
         Ok(())
@@ -388,6 +414,29 @@ mod tests {
         assert_eq!(&bytes, b"456789\0\0");
         drop((com, stream));
         assert_eq!(std::fs::read(&path)?, b"0123456789");
+        std::fs::remove_file(&path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_dropping_the_stream_closes_the_file() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = temp("close");
+        std::fs::write(&path, b"0123456789")?;
+        // Shared for reading only.
+        let file = File::options().read(true).share_mode(1).open(&path)?;
+        let stream = FileStream::reading(file);
+        let com = stream.to_com();
+        assert!(File::options().write(true).open(&path).is_err());
+        drop(stream);
+        // Though Media Foundation may still hold `com`, which then fails.
+        File::options().write(true).open(&path)?;
+        let mut bytes = [0u8; 4];
+        // SAFETY: the pointer is to a local of the size passed.
+        let result = unsafe { com.Read(bytes.as_mut_ptr().cast(), 4, None) };
+        assert_eq!(result, STG_E_READFAULT);
+        // SAFETY: no pointer is passed.
+        assert!(unsafe { com.Seek(0, STREAM_SEEK_SET, None) }.is_err());
         std::fs::remove_file(&path)?;
         Ok(())
     }

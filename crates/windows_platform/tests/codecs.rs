@@ -8,6 +8,7 @@
 
 use std::error::Error;
 use std::f32::consts::TAU;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use platform_interfaces::{
@@ -442,6 +443,45 @@ fn test_decode_keeps_others_from_changing_the_file() -> TestResult {
     assert!(std::fs::read(&path).is_ok());
     drop(decoder);
     std::fs::write(&path, b"")?;
+    Ok(())
+}
+
+#[test]
+fn test_files_are_closed_when_a_codec_is_done_with_them() -> TestResult {
+    if !codecs_present() {
+        return Ok(());
+    }
+    let dir = dir("closed")?;
+    let codecs = WindowsCodecs::new();
+    // A decoder's file cannot be opened for writing, nor an encoder's without sharing writing.
+    let decoded = |path: &Path| std::fs::OpenOptions::new().write(true).open(path);
+    let encoded = |path: &Path| {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).share_mode(0x1 | 0x4).open(path)
+    };
+    let flac = EncodeSettings::Flac {
+        depth: FlacDepth::Int16,
+    };
+    for i in 0..200 {
+        // Files Media Foundation is given, and refuses.
+        for (name, start) in [
+            ("junk.flac", &b"fLaC\0\0\0\x22"[..]),
+            ("junk.mp3", &silent_mp3(3)),
+        ] {
+            let path = dir.join(format!("{i}-{name}"));
+            std::fs::write(&path, [start, &noise(50_000)].concat())?;
+            drop(codecs.decode(&path));
+            decoded(&path).map_err(|e| format!("{name}, round {i}: {e}"))?;
+        }
+        // One read part way, after one written.
+        let path = dir.join(format!("{i}-whole.flac"));
+        encode(&path, flac, &[0.25; 9000], 48_000, 1)?;
+        encoded(&path).map_err(|e| format!("encoded, round {i}: {e}"))?;
+        let mut decoder = codecs.decode(&path)?;
+        decoder.read(&mut [0.0; 100])?;
+        drop(decoder);
+        decoded(&path).map_err(|e| format!("decoded, round {i}: {e}"))?;
+    }
     Ok(())
 }
 
