@@ -27,7 +27,8 @@ The Windows codecs decode in the application process under the same rules and li
 result. Before Media Foundation sees a file, `windows_platform` opens it, keeps others from writing
 to it, and identifies it from its own bytes as MP3, FLAC, or AAC in ADTS or in MPEG-4 with one audio
 track, no video and no data in other files; anything else is refused. Media Foundation is given that
-open file as a stream, never a path or URL, and is started without its network code. Only the parser
+open file as a stream, never a path or URL, and is started without its network code. The file is closed
+when its decoder or encoder is dropped, whatever Media Foundation still holds. Only the parser
 for the identified format is used, from a library in the system folder, and only a decoder from
 `msauddecmft.dll`, `mp3dmod.dll` or `msflacdecoder.dll` there
 ([ADR-0198](../adrs/0198-windows-codecs-go-through-media-foundation-in.md), [ADR-0200](../adrs/0200-media-foundation-reads-a-file-debussy-holds-open.md)).
