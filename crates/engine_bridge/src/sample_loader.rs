@@ -161,6 +161,15 @@ mod tests {
     }
 
     #[test]
+    fn test_load_flushes_subnormal_samples() -> Result<(), Box<dyn Error>> {
+        let dir = scratch("subnormal")?;
+        write(&dir.join("a.wav"), &[&[0.5, 1e-40, -1e-40, -1e-20]], 48_000)?;
+        let samples = Samples::new(&dir).load("a.wav", 48_000);
+        assert_eq!(samples.as_deref(), Some(&[0.5, 0.0, 0.0, -1e-20][..]));
+        Ok(())
+    }
+
+    #[test]
     fn test_load_warns_for_missing_stereo_and_wrong_rate() -> Result<(), Box<dyn Error>> {
         let dir = scratch("warn")?;
         write(&dir.join("stereo.wav"), &[&[0.1], &[0.2]], 48_000)?;

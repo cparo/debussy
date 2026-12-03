@@ -145,6 +145,18 @@ mod tests {
     }
 
     #[test]
+    fn test_write_flushes_so_a_loop_falls_silent() {
+        let mut line = TapDelay::new(10);
+        line.write(1e-29);
+        assert_eq!(line.read(1), 1e-29);
+        for _ in 0..500 {
+            let fed = 0.9 * line.read(10);
+            line.write(fed);
+        }
+        assert!((1..=10).all(|tap| line.read(tap) == 0.0));
+    }
+
+    #[test]
     fn test_read_clamps_the_tap() {
         let mut line = TapDelay::new(3);
         for x in [1.0, 2.0, 3.0, 4.0] {

@@ -37,6 +37,16 @@ fn test_render_places_clip_with_gain_and_fades() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn test_render_plays_subnormal_samples_as_silence() -> Result<(), Box<dyn Error>> {
+    let audio = MemoryAudio(Arc::new(vec![vec![0.25, 1e-40, -1e-40, -1e-20]]));
+    assert_eq!(
+        rendered(&[clip(0, 0, 4, 0)], &audio, 4)?,
+        [0.25, 0.0, 0.0, -1e-20]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_render_top_clip_covers_and_crossfades_with_equal_power() -> Result<(), Box<dyn Error>> {
     let below = vec![1.0; 10_000];
     let above = vec![-1.0; 10_000];

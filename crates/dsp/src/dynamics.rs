@@ -328,6 +328,19 @@ mod tests {
     }
 
     #[test]
+    fn test_ballistics_release_reaches_zero() {
+        let mut ballistics = Ballistics::new();
+        ballistics.set_times(0.0, 0.1, 0.0, 48_000.0);
+        assert_eq!(ballistics.process(1e-25), 1e-25);
+        for _ in 0..96_000 {
+            assert!(!ballistics.process(0.0).is_subnormal());
+        }
+        assert_eq!(ballistics.level(), 0.0);
+        // A subnormal input is no level at all.
+        assert_eq!(ballistics.process(1e-40), 0.0);
+    }
+
+    #[test]
     fn test_ballistics_reach_63_percent_at_time_constants() {
         let rate = 48_000.0;
         let mut ballistics = Ballistics::new();

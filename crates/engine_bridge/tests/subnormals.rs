@@ -1,9 +1,10 @@
-//! What decaying tails cost: block times of every effect and instrument, of a feedback loop and
-//! of a heavy project, while their state decays through the subnormal floats, against the same
-//! rig playing a signal (`docs/architecture/engine.md` "Subnormal floats").
+//! Decaying tails end in silence, not in the subnormal floats, which x86-64 processors compute with
+//! slowly (`docs/architecture/engine.md` "Subnormal floats"): every effect and a feedback loop are
+//! run until they are silent.
 //!
-//! Timings are only printed, never asserted on, and are ignored in an ordinary run. Print them
-//! with:
+//! The ignored tests time it: every effect and instrument, a feedback loop, clip playback and a
+//! heavy project, with their state decaying and with subnormal input, against the same rig playing
+//! a signal. Timings are only printed, never asserted on. Print them with:
 //!
 //! ```text
 //! cargo test --release -p engine_bridge --test subnormals -- --ignored --nocapture --test-threads 1
@@ -334,10 +335,65 @@ fn time_audio(
     Ok(timings)
 }
 
+/// The output of the next block of noise at `level`: its loudest sample, or an error for a
+/// subnormal one.
+fn loudest(rig: &mut Rig, level: f32) -> Result<f32, Box<dyn StdError>> {
+    rig.send(level, &[])?;
+    let sink = rig.runner.sink(rig.sink).ok_or("no sink")?;
+    let mut loudest = 0.0_f32;
+    for channel in 0..2 {
+        for &sample in sink.channel(channel).ok_or("no channel")? {
+            if sample.is_subnormal() {
+                return Err(format!("a subnormal sample, {sample:e}").into());
+            }
+            loudest = loudest.max(sample.abs());
+        }
+    }
+    Ok(loudest)
+}
+
 #[test]
-#[ignore = "timing: run in release with --ignored --nocapture"]
-fn test_time_effects() -> TestResult {
-    print_header("Effects");
+fn test_tails_end_in_silence_without_a_subnormal_sample() -> TestResult {
+    let blocks = |seconds: usize| seconds * RATE as usize / BLOCK;
+    let run = |mut rig: Rig| -> TestResult {
+        for _ in 0..10 {
+            loudest(&mut rig, 1e-27)?;
+        }
+        // Silent for a second, so no echo is still to come.
+        let mut silent = 0;
+        for _ in 0..blocks(30) {
+            silent = if loudest(&mut rig, 0.0)? == 0.0 {
+                silent + 1
+            } else {
+                0
+            };
+            if silent == blocks(1) {
+                return Ok(());
+            }
+        }
+        Err("still sounding after 30 seconds".into())
+    };
+    for (label, kind, settings) in effect_cases() {
+        run(through(with(effect(kind), settings)?)?).map_err(|e| format!("{label}: {e}"))?;
+    }
+    run(feedback_loop()?).map_err(|e| format!("feedback loop: {e}"))?;
+    Ok(())
+}
+
+#[test]
+fn test_subnormal_input_is_silence() -> TestResult {
+    for (label, kind, settings) in effect_cases() {
+        let mut rig = through(with(effect(kind), settings)?)?;
+        for _ in 0..20 {
+            assert_eq!(loudest(&mut rig, SUBNORMAL)?, 0.0, "{label}");
+        }
+    }
+    Ok(())
+}
+
+/// Every effect at its defaults, at each preset, and at more values whose tails differ: a label,
+/// the effect's kind and its settings.
+fn effect_cases() -> Vec<(String, &'static str, Settings)> {
     let mut cases: Vec<(String, &str, Settings)> = Vec::new();
     for kind in EFFECTS {
         cases.push((kind.name.to_owned(), kind.id, &[]));
@@ -381,11 +437,18 @@ fn test_time_effects() -> TestResult {
         more.into_iter()
             .map(|(label, kind, settings)| (label.to_owned(), kind, settings)),
     );
-    for (label, kind, settings) in &cases {
+    cases
+}
+
+#[test]
+#[ignore = "timing: run in release with --ignored --nocapture"]
+fn test_time_effects() -> TestResult {
+    print_header("Effects");
+    for (label, kind, settings) in effect_cases() {
         // An RMS detector holds the square of its input.
         let rms = settings.contains(&("detector", 1.0));
         let near = if rms { 1e-18 } else { NEAR_SUBNORMAL };
-        time_audio(&|| through(with(effect(kind), settings)?), near, 10)?.print(label);
+        time_audio(&|| through(with(effect(kind), settings)?), near, 10)?.print(&label);
     }
     time_audio(&feedback_loop, NEAR_SUBNORMAL, 10)?.print("Patched feedback loop, 10 ms, -6 dB");
     Ok(())

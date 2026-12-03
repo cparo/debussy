@@ -394,6 +394,25 @@ mod tests {
         low.reset();
         assert_eq!(low, OnePole::new());
     }
+
+    #[test]
+    fn test_process_silence_brings_the_filters_to_rest() {
+        // A low, narrow filter at a level whose tail would pass through the subnormal floats.
+        let (mut svf, mut one_pole) = (Svf::new(), OnePole::new());
+        let two = SvfCoefficients::low_pass(100.0, 4.0, 48_000.0);
+        let one = OnePoleCoefficients::low_pass(100.0, 48_000.0);
+        for _ in 0..100 {
+            svf.process(1e-25, &two);
+            one_pole.process(1e-25, &one);
+        }
+        assert_ne!((svf, one_pole), (Svf::new(), OnePole::new()));
+        for _ in 0..48_000 {
+            assert!(!svf.process(0.0, &two).is_subnormal());
+            assert!(!one_pole.process(0.0, &one).is_subnormal());
+        }
+        assert_eq!((svf, one_pole), (Svf::new(), OnePole::new()));
+    }
+
     #[test]
     fn test_magnitude_matches_designed_gains() {
         let db = |m: Option<f32>| m.map(|m| 20.0 * m.log10()).unwrap_or(f32::NAN);
