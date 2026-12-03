@@ -86,8 +86,14 @@ third-party plug-ins is not planned
 
 ## What will they run it on?
 
-This software will be designed to run on MacOS devices with Apple Silicon and access to Apple's
-"Core Audio" frameworks.
+This software will be designed to run on:
+
+* MacOS devices with Apple Silicon and access to Apple's "Core Audio" frameworks
+* Windows PCs with an x86-64 processor, on Windows 10 version 22H2 or later, through Windows' own
+  audio system (WASAPI)
+
+Both are for recording as well as playback. Intel Macs are not planned
+([ADR-0188](../adrs/0188-debussy-supports-windows-10-22h2-and-later-on-x86.md)).
 
 It should be able to record from and play back to built-in devices (ex: a laptop's microphone and
 headphone port), or external audio interfaces (ex: a MOTU M6 or Focusrite Scarlett Solo interface).
@@ -98,5 +104,5 @@ application.
 Clear seams should be maintained between OS-provided and hardware-specific modules and the
 core logic of this application such that future extension to support additional platforms (possibly
 with different available features due to technical or licensing limitations) is possible without
-modification to our core logic - but no such support for additional platforms is explicitly planned
-at this time.
+modification to our core logic - but no platform beyond these two is explicitly planned at this
+time.

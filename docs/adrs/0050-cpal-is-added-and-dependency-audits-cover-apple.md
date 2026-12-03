@@ -1,6 +1,6 @@
 # ADR-0050 — cpal is added and dependency audits cover Apple targets only
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0190
 - **Decided by:** Chris Paro
 - **Date:** 2026-11-07
 - **Issue:** #52

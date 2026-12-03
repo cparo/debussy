@@ -3,9 +3,9 @@
 
 [graph]
 all-features = true
-# Debussy ships for macOS only; dependencies of other platforms (cpal's ALSA, Windows, Android and
-# web backends) are in Cargo.lock but never built, so they are not audited (ADR-0050).
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+# The systems Debussy supports. Dependencies of other platforms (cpal's ALSA, Android and web
+# backends) are in Cargo.lock but never built, so they are not audited (ADR-0190).
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
 
 [advisories]
 version = 2
@@ -35,6 +35,8 @@ allow = [
     "Unicode-3.0",
     # A public-domain dedication; first needed by hexf-parse, through iced's wgpu (ADR-0055).
     "CC0-1.0",
+    # Permissive; first needed by clipboard-win and error-code, under iced on Windows (ADR-0190).
+    "BSL-1.0",
 ]
 confidence-threshold = 0.93
 # The allowlist is policy, not a record of current dependencies.

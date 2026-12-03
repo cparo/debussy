@@ -34,17 +34,27 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 - A crate may depend only on crates of its own kind or of a kind above it in this order: real-time
   core, core, I/O, platform and UI, binary. Within a kind, dependencies must not form a cycle.
 - Real-time core crates must depend on no third-party crate other than `thiserror`.
-- Only `macos_platform` may contain platform-specific code or depend on `cpal` or Apple
-  frameworks. Only `debussy` may depend on `macos_platform`.
+- Only the platform crates, `macos_platform` and `windows_platform`, may contain platform-specific
+  code or depend on `cpal`. Only `macos_platform` may depend on Apple frameworks, and only
+  `windows_platform` on the `windows` crate.
+- The platform crates must not depend on each other, and no type of `cpal` or of a system's
+  bindings may cross their interfaces. Device code they share belongs in `audio_buffers`, and is
+  limited to the sample ring ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
+- Only `debussy` may depend on a platform crate: on each for its own target only, named in one
+  module that picks by target ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
 - `debussy_ui` must not depend on I/O or platform crates; it reaches them through interfaces that
   `debussy` supplies.
 - Only `project_storage` may depend on `serde` and `serde_json` ([ADR-0048](../adrs/0048-project-files-are-serialized-with-serde-and-serde.md)).
 - `realtime_guard` may be used only as a dev-dependency.
 - Each real-time core crate carries the `clippy.toml` required by `docs/architecture/engine.md`
   "Real-time thread".
-- `unsafe` code is allowed only in `macos_platform` and `realtime_guard`. Every other crate sets
+- `unsafe` code is allowed only in the platform crates and `realtime_guard`. Every other crate sets
   `#![forbid(unsafe_code)]` ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen-crates-in.md)).
 - In `macos_platform`, `unsafe` code is confined to its `sys` module; the crate sets
   `#![deny(unsafe_code)]` and only `sys` allows it ([ADR-0051](../adrs/0051-audiotoolbox-codecs-use-objc2-bindings-unsafe.md)).
+- In `windows_platform`, `unsafe` code is confined to its `sys` module in the same way, and only for
+  Media Foundation, device properties, thread priority, timers and attaching to a console, with the
+  COM, memory and handle calls these need. The crate uses `windows` 0.62, the version `cpal` uses
+  ([ADR-0191](../adrs/0191-windows-apis-use-the-windows-crate-with-unsafe.md)).
 - The one exception is `audio_buffers`' queue module: the crate sets `#![deny(unsafe_code)]` and
   only that module allows it ([ADR-0028](../adrs/0028-unsafe-is-allowed-in-audio-buffers-queue-module.md)).
