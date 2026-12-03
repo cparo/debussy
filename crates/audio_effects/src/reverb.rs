@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 
 use audio_buffers::Layout;
-use dsp::{FOLD_DOWN_GAIN, OnePole, OnePoleCoefficients, TapDelay};
+use dsp::{FOLD_DOWN_GAIN, OnePole, OnePoleCoefficients, TapDelay, flush};
 use signal_graph::{Inputs, Node, Outputs, Parameter, ParameterInfo, Port, Ramp, Reading, Scale};
 
 use crate::error::Error;
@@ -505,7 +505,7 @@ impl Plate {
     /// One frame of mono input `x`, with the damping low-pass `damping`.
     fn frame(&mut self, x: f32, damping: &OnePoleCoefficients) -> (f32, f32) {
         let out = (self.read(&self.left_taps), self.read(&self.right_taps));
-        self.band = PLATE_BANDWIDTH * x + (1.0 - PLATE_BANDWIDTH) * self.band;
+        self.band = flush(PLATE_BANDWIDTH * x + (1.0 - PLATE_BANDWIDTH) * self.band);
         let mut d = self.band;
         for allpass in &mut self.diffusers {
             d = allpass.process(d);

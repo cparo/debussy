@@ -1,6 +1,6 @@
 //! What decaying tails cost: block times of every effect and instrument, of a feedback loop and
 //! of a heavy project, while their state decays through the subnormal floats, against the same
-//! rig playing a signal (`docs/architecture/engine.md` "Real-time thread").
+//! rig playing a signal (`docs/architecture/engine.md` "Subnormal floats").
 //!
 //! Timings are only printed, never asserted on, and are ignored in an ordinary run. Print them
 //! with:

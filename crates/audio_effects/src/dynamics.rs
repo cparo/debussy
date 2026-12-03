@@ -282,10 +282,11 @@ impl Running {
             left.abs().max(right.abs())
         };
         let level = self.ballistics.process(detected);
-        // Power to amplitude for RMS; `gain_to_db` of 0 is −∞, which the curve raises to its
-        // floor.
+        // Power to amplitude for RMS.
         let amplitude = if self.rms { level.sqrt() } else { level };
-        let level_db = dsp::gain_to_db(amplitude);
+        // Far below the curve's floor, which it is raised to: the same gain as for 0, whose
+        // logarithm some systems' maths libraries take several times as long over.
+        let level_db = dsp::gain_to_db(amplitude.max(dsp::FLUSH_BELOW));
         let gain_db = curve_gain_db(level_db, &curve);
         let ceiling_db = if mix > 0.0 {
             mix * ceiling_gain_db(level_db.max(dsp::FLOOR_DB) + gain_db, &ceiling)

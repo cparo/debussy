@@ -57,6 +57,12 @@ Each crate containing real-time code must carry a `clippy.toml` whose `disallowe
 `disallowed-methods` ban locks (`Mutex`, `RwLock`, `Condvar`), file and network I/O, sleeping,
 and printing ([ADR-0010](../adrs/0010-real-time-code-is-checked-by-an-allocator-guard.md)).
 
+## Subnormal floats
+
+Recursive state and the signal between nodes must not linger in the subnormal floats, which x86-64
+processors compute with slowly. `dsp::flush` gives 0 for a value below 1e-30 (−600 dBFS) and any
+other value unchanged.
+
 ## Clip playback
 
 Each track channel is one disk stream (see "Disk streaming"). Its source renders the track's clips

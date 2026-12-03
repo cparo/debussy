@@ -10,6 +10,8 @@
 
 use std::f32::consts::PI;
 
+use crate::flush::flush;
+
 /// The highest frequency a designer uses, as a fraction of the sample rate; higher ones are
 /// lowered to it, keeping the prewarped `tan` finite.
 pub const MAX_FREQUENCY_RATIO: f32 = 0.49;
@@ -237,8 +239,8 @@ impl Svf {
         let v3 = input - self.ic2eq;
         let v1 = c.a1 * self.ic1eq + c.a2 * v3;
         let v2 = self.ic2eq + c.a2 * self.ic1eq + c.a3 * v3;
-        self.ic1eq = 2.0 * v1 - self.ic1eq;
-        self.ic2eq = 2.0 * v2 - self.ic2eq;
+        self.ic1eq = flush(2.0 * v1 - self.ic1eq);
+        self.ic2eq = flush(2.0 * v2 - self.ic2eq);
         c.m0 * input + c.m1 * v1 + c.m2 * v2
     }
 
@@ -324,7 +326,7 @@ impl OnePole {
     pub fn process(&mut self, input: f32, c: &OnePoleCoefficients) -> f32 {
         let v = (input - self.state) * c.gain;
         let low = v + self.state;
-        self.state = low + v;
+        self.state = flush(low + v);
         c.m0 * input + c.m1 * low
     }
 

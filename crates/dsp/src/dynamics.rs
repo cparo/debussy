@@ -7,6 +7,8 @@
 //! M. Massberg and J. D. Reiss ("Digital Dynamic Range Compressor Design — A Tutorial and
 //! Analysis", JAES 60(6), 2012), used on both sides of the threshold (ADR-0099).
 
+use crate::flush::flush;
+
 /// The lowest level the curve sees, in dB; quieter levels, silence and NaN are raised to it, so
 /// the curve's arithmetic stays finite.
 pub const FLOOR_DB: f32 = -200.0;
@@ -81,12 +83,12 @@ impl Ballistics {
     /// Smooths one sample of a detected level, returning the new level.
     pub fn process(&mut self, input: f32) -> f32 {
         if input > self.level {
-            self.level += self.attack * (input - self.level);
+            self.level = flush(self.level + self.attack * (input - self.level));
             self.held = self.hold;
         } else if self.held > 0 {
             self.held -= 1;
         } else {
-            self.level += self.release * (input - self.level);
+            self.level = flush(self.level + self.release * (input - self.level));
         }
         self.level
     }

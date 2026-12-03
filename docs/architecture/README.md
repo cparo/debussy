@@ -70,6 +70,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Audio storage](engine.md#audio-storage)
   - [Disk streaming](engine.md#disk-streaming)
   - [Real-time thread](engine.md#real-time-thread)
+  - [Subnormal floats](engine.md#subnormal-floats)
   - [Clip playback](engine.md#clip-playback)
   - [MIDI clip playback](engine.md#midi-clip-playback)
   - [Live MIDI input](engine.md#live-midi-input)
