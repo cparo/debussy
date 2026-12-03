@@ -41,5 +41,5 @@ allowlist. `cpal` offers no other way to run code on the thread before its first
 - The call may wait on the service; how long is not measured. It can delay only the first buffer.
 - A refusal is invisible to the user. If dropouts are reported, the registration is the first thing to
   check; the test in `sys/thread_priority.rs` prints whether Windows allows it.
-- The test runner's Windows Server may refuse the registration, so the effect under load is checked on
-  a PC.
+- On the Windows Server 2025 test runner the registration raises the thread's priority from 0 to 18, and
+  dropping it returns it to 0. The effect under load is to be checked on a PC.

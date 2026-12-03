@@ -52,7 +52,8 @@ mod tests {
             year as u64 * 1_000_000_000 + 100
         );
         assert_eq!(nanos_of_counter(-5, 10_000_000), 0);
-        assert_eq!(nanos_of_counter(5, 0), 500_000_000_000);
+        // A frequency of 0 is taken as 1 a second.
+        assert_eq!(nanos_of_counter(5, 0), 5_000_000_000);
     }
 
     #[test]
