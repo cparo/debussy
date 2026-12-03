@@ -10,7 +10,7 @@
 
 On macOS the dialogs show a project as one file. On Windows they do not, so a folder dialog can
 choose any folder, and a save dialog can go inside a project. Typing an existing project's name in a save dialog
-goes into it too. Three things could then go wrong:
+goes into it too (seen on the CI runner: the next Save then names a project inside it). Three things could then go wrong:
 
 - Opening a folder took its lock and deleted every `*.tmp` file in it before looking for `project.json`. In a folder
   of the user's own, those files are theirs.

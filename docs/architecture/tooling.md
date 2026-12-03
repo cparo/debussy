@@ -28,7 +28,9 @@ commands a Bash call would run (quoted text and heredoc bodies are not commands)
 
 CI runs the same gate, and additionally builds and tests on both the MSRV and the pinned toolchain,
 on macOS and on Windows, and runs `cargo deny check`. A test that cannot pass on Windows yet is
-ignored there, with the issue that will include it.
+ignored there, with the issue that will include it. Tests that open the real window are ignored
+everywhere, and the Windows gate runs them by name with a time limit. It also runs the command-line
+tests on a release build.
 
 `.gitattributes` checks text out with LF line endings on every system; a new kind of binary file
 needs a line there.
