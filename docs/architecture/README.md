@@ -167,6 +167,8 @@ The principles every crate and module follows are in [Design Principles](princip
   - [Delay compensation](signal-graph.md#delay-compensation)
 - [Startup](startup.md)
   - [Application startup](startup.md#application-startup)
+  - [Choosing a project](startup.md#choosing-a-project)
+  - [Printed messages and startup errors](startup.md#printed-messages-and-startup-errors)
 - [Developer Tooling](tooling.md)
   - [Repository tasks (xtask)](tooling.md#repository-tasks-xtask)
   - [Commit gate](tooling.md#commit-gate)

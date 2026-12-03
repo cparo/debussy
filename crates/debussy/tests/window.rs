@@ -13,9 +13,9 @@ use std::process::Command;
 
 use support::{debussy, run, scratch, wait, write_tone};
 
-/// What `window.ps1` says about the window of process `pid`, as `name=value` lines, after closing
-/// it. The picture goes to `<picture>.png` in `dir`.
-fn look_and_close(pid: u32, dir: &Path, picture: &str) -> Result<String, Box<dyn Error>> {
+/// What `window.ps1` says about the window of process `pid`, or of any `debussy`, as `name=value`
+/// lines, after closing it. The picture goes to `<picture>.png` in `dir`.
+fn look_and_close(pid: Option<u32>, dir: &Path, picture: &str) -> Result<String, Box<dyn Error>> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/window.ps1");
     let seen = dir.join("seen.txt");
     let mut command = Command::new("powershell");
@@ -28,7 +28,10 @@ fn look_and_close(pid: u32, dir: &Path, picture: &str) -> Result<String, Box<dyn
         ])
         .arg("-File")
         .arg(script)
-        .env("DEBUSSY_PID", pid.to_string())
+        .env(
+            "DEBUSSY_PID",
+            pid.map_or_else(String::new, |p| p.to_string()),
+        )
         .env("DEBUSSY_DIR", dir)
         .env("DEBUSSY_PICTURE", picture);
     let (code, _, err) = run(&mut command, dir)?;
@@ -64,7 +67,7 @@ fn open_and_close(
         .stdout(fs::File::create(&log)?)
         .stderr(fs::File::options().append(true).open(&log)?)
         .spawn()?;
-    let seen = look_and_close(child.id(), dir, picture);
+    let seen = look_and_close(Some(child.id()), dir, picture);
     if seen.is_err() {
         let _ = child.kill();
     }
@@ -75,6 +78,11 @@ fn open_and_close(
     assert_eq!(log, "");
     assert!(seen.contains("title=Debussy"), "{seen}");
     assert!(seen.contains("responding=True"), "{seen}");
+    // The script shares the test's console, which a release build has left again.
+    assert!(
+        cfg!(debug_assertions) || seen.contains("console=False"),
+        "{seen}"
+    );
     // Text alone has many, from its smooth edges; a window that drew nothing has one or two.
     assert!(number(&seen, "colours")? > 20, "{seen}");
     Ok(())
@@ -105,50 +113,37 @@ fn test_window_opens_draws_and_closes() -> Result<(), Box<dyn Error>> {
 #[ignore = "opens windows on the desktop"]
 fn test_startup_error_without_a_console_shows_in_a_message() -> Result<(), Box<dyn Error>> {
     let dir = scratch("message")?;
-    let start = |arguments: &str| -> Result<String, Box<dyn Error>> {
-        let mut command = Command::new("powershell");
-        // `Start-Process` starts it as the file manager does. It is ended after a minute.
-        command
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(
-                "$p = Start-Process $env:DEBUSSY_EXE $env:DEBUSSY_ARGS -PassThru; \
-                 $null = $p.Handle; $p.Id | Set-Content -Encoding ascii $env:DEBUSSY_ID; \
-                 if (-not $p.WaitForExit(60000)) { $p.Kill(); 'killed' } else { $p.ExitCode }",
-            )
+    // The script host has no console, as the file manager has none.
+    let script = dir.join("start.js");
+    fs::write(
+        &script,
+        "var shell = new ActiveXObject('WScript.Shell');\n\
+         var exe = shell.Environment('Process')('DEBUSSY_EXE');\n\
+         var args = shell.Environment('Process')('DEBUSSY_ARGS');\n\
+         WScript.Quit(shell.Run('\"' + exe + '\" ' + args, 1, true));\n",
+    )?;
+    let start = |arguments: &str| {
+        Command::new("wscript")
+            .args(["//B", "//Nologo"])
+            .arg(&script)
             .env("DEBUSSY_EXE", env!("CARGO_BIN_EXE_debussy"))
             .env("DEBUSSY_ARGS", arguments)
-            .env("DEBUSSY_ID", dir.join("id.txt"))
-            .current_dir(&dir);
-        let out = dir.join("starter");
-        fs::create_dir_all(&out)?;
-        Ok(run(&mut command, &out)?.1.trim().to_owned())
+            .current_dir(&dir)
+            .spawn()
     };
 
-    let folder = dir.join("Samples");
-    fs::create_dir(&folder)?;
-    let ended = std::thread::scope(|scope| -> Result<String, Box<dyn Error>> {
-        let started = scope.spawn(|| start("Samples").map_err(|e| e.to_string()));
-        let id = dir.join("id.txt");
-        let pid = loop {
-            let text = fs::read_to_string(&id).unwrap_or_default();
-            if let Ok(pid) = text.trim().parse() {
-                break pid;
-            }
-            if started.is_finished() {
-                return Err("it did not start".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        let seen = look_and_close(pid, &dir, "message")?;
-        assert!(seen.contains("title=Debussy"), "{seen}");
-        // The class of every message box.
-        assert!(seen.contains("class=#32770"), "{seen}");
-        Ok(started.join().map_err(|_| "it panicked")??)
-    })?;
-    assert_eq!(ended, "1");
+    fs::create_dir(dir.join("Samples"))?;
+    let mut started = start("Samples")?;
+    let seen = look_and_close(None, &dir, "message");
+    let status = wait(&mut started)?;
+    let seen = seen?;
+    // The class of every message box.
+    assert!(seen.contains("class=#32770"), "{seen}");
+    assert_eq!(status.code(), Some(1));
 
     // What a script may run ends by itself, though nobody sees why.
-    assert_eq!(start("Samples --export mix.wav")?, "1");
-    assert_eq!(start("--bogus")?, "1");
+    for arguments in ["Samples --export mix.wav", "--bogus"] {
+        assert_eq!(wait(&mut start(arguments)?)?.code(), Some(1), "{arguments}");
+    }
     Ok(())
 }

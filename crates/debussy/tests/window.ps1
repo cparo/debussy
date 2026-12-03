@@ -1,4 +1,4 @@
-# Waits for the first window of process DEBUSSY_PID, pictures it, checks that it is more than a
+# Waits for the window titled Debussy of process DEBUSSY_PID, or of any debussy, pictures it, checks that it is more than a
 # blank, and closes it as its close button would. Writes what it saw to seen.txt in DEBUSSY_DIR.
 # For `window.rs`.
 $ErrorActionPreference = 'Stop'
@@ -21,8 +21,10 @@ $limit = (Get-Date).AddSeconds(60)
 do {
     Start-Sleep -Milliseconds 200
     if ((Get-Date) -gt $limit) { throw 'no window opened' }
-    $process = Get-Process -Id $env:DEBUSSY_PID
-} while ($process.MainWindowHandle -eq 0)
+    $process = if ($env:DEBUSSY_PID) { Get-Process -Id $env:DEBUSSY_PID } else {
+        Get-Process debussy -ErrorAction SilentlyContinue | Select-Object -First 1
+    }
+} while ($process.MainWindowTitle -ne 'Debussy')
 $window = $process.MainWindowHandle
 # Time to draw, which software rendering in a debug build takes.
 Start-Sleep -Seconds 5

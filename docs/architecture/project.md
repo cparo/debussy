@@ -200,7 +200,7 @@ default, the folder created when missing. Open
 lists the projects there: each directory named `*.debussy` directly inside it that holds a
 `project.json` and is not open in any process (no process holds its `lock`), newest `project.json`
 modification time first, at most 1000 ([ADR-0133](../adrs/0133-one-process-at-a-time-opens-a-project-enforced-by.md)). A project elsewhere is
-opened through a folder dialog. The app keeps no list of recent projects. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
+opened through a dialog ([Choosing a project](startup.md#choosing-a-project)). The app keeps no list of recent projects. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
 
 ## Saved format
 
@@ -239,7 +239,7 @@ frames at the project rate, gains dB, and kinds are tagged with a snake-case `ki
 ## Saving
 
 Every file is written to `<file>.tmp` in the same directory, synced, renamed over the old file,
-and the directory synced. A `.tmp` file found on open is deleted. A save writes `project.json`,
+and the directory synced. A `.tmp` file found on open is deleted once `project.json` has been checked. A save writes `project.json`,
 writes only new or changed versions, and deletes the files of removed ones ([ADR-0049](../adrs/0049-saved-projects-use-their-own-format-types-crash.md)).
 
 Windows cannot sync a directory, so there that step does nothing: after a power cut a file is whole
@@ -266,7 +266,8 @@ than 1,000,000 MIDI sequences or 2,000,000 notes and control changes over all se
 before any is built, a sequence that breaks the rules in [Editing model](#editing-model), a MIDI
 source index out of range, and a sequence no clip refers to ([ADR-0144](../adrs/0144-midi-clips-are-windows-onto-shared-note-sequences.md)). Any failure refuses the whole bundle ([ADR-0049](../adrs/0049-saved-projects-use-their-own-format-types-crash.md)).
 
-Opening or creating a bundle first takes its lock, creating a missing `lock` file. A bundle locked
+Opening a bundle first checks that it has a `project.json`. Opening or creating one then takes its
+lock, creating a missing `lock` file. A bundle locked
 by another process, or whose lock cannot be taken, is refused
 ([ADR-0133](../adrs/0133-one-process-at-a-time-opens-a-project-enforced-by.md)).
 
