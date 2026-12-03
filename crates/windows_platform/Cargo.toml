@@ -1,6 +1,6 @@
 [package]
 name = "windows_platform"
-description = "platform_interfaces for Windows: folders through the Windows Runtime; audio, codecs and MIDI are not available yet."
+description = "platform_interfaces for Windows: Media Foundation codecs, and folders through the Windows Runtime; audio and MIDI are not available yet."
 version.workspace = true
 publish = false
 edition.workspace = true

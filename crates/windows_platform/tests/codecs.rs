@@ -104,7 +104,8 @@ fn lag(input: &[f32], out: &[f32]) -> i64 {
             .unwrap_or(0.0)
     };
     let product = |shift: i64| -> f64 {
-        (0..input.len() as i64)
+        // Enough of the middle to have one best place.
+        (4000..7000)
             .map(|n| f64::from(at(input, n)) * f64::from(at(out, n + shift)))
             .sum()
     };

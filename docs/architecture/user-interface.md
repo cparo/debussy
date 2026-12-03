@@ -228,10 +228,12 @@ be selected and copied with ⌘C; and one OK button. Enter, Space, Escape or a p
 dismisses it. While open it takes the keyboard: the focus keys and the window's shortcuts (cut,
 copy, paste, undo, redo, delete, quantize, new and open project) do nothing else ([ADR-0157](../adrs/0157-refused-imports-open-an-alert-with-the-reason-and.md)).
 
-Export… opens a modal before any file dialog: a row for the format (WAV, FLAC, AAC, and MP3 only
-when `lame` was found), one for that format's setting (WAV 16-bit, 24-bit or 32-bit float; FLAC
-16- or 24-bit; AAC 128, 192 or 256 kbit/s; MP3 128, 256 or 320 kbit/s) and one for the channels
-(stereo or mono), then Cancel and Export…. Each format keeps its own setting while the format
+Export… opens a modal before any file dialog: a row for the format (WAV, FLAC and AAC if the
+system's codecs encode them, and MP3 only when `lame` was found), one for that format's setting (WAV
+16-bit, 24-bit or 32-bit float; FLAC 16- or 24-bit; AAC the bit rates the system's codecs offer; MP3
+128, 256 or 320 kbit/s) and one for the channels (stereo or mono), a line saying why if the system
+has no codecs, then Cancel and Export…. A remembered AAC bit rate that is not offered becomes the
+nearest that is ([ADR-0199](../adrs/0199-media-foundation-is-loaded-when-first-used-and-aac.md)). Each format keeps its own setting while the format
 changes. Enter presses Export…, and Escape or a press outside the modal cancels. Export… opens a
 save dialog offering only that format, named `Mix.<ext>`, and exports with the modal's settings.
 The modal opens on the last confirmed settings, and at launch on those of the last export

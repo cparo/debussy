@@ -37,8 +37,8 @@ pub const MAX_SAMPLE_RATE: u32 = 384_000;
 pub const MAX_SECONDS: u64 = 24 * 60 * 60;
 
 /// What to tell the user of a Windows without Media Foundation.
-const MISSING: &str = "This Windows has no media features, so only WAV files can be read or \
-written. Windows N editions need the Media Feature Pack, under Optional features in Settings.";
+const MISSING: &str = "Windows' media features are not available, so only WAV files can be read \
+or written. Windows N editions need the Media Feature Pack, under Optional features in Settings.";
 
 /// Others may read the file or delete its name, but not write to it: what is decoded is what was
 /// checked (`FILE_SHARE_READ | FILE_SHARE_DELETE`).

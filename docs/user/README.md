@@ -125,9 +125,9 @@ their own, and [Drawing envelopes and key scaling](curves.md) for the synths' cu
 ## Exporting
 
 Choose **Export…** from the ≡ menu. Pick the format (WAV, FLAC, AAC or MP3), its bit depth or
-bit rate, and stereo or mono, then click **Export…** and choose where to save. Debussy remembers
-your choices for next time. Or, from the command line, where the file name's extension picks the
-format:
+bit rate (AAC goes up to 256 kbit/s on a Mac and 192 kbit/s on Windows), and stereo or mono, then
+click **Export…** and choose where to save. Debussy remembers your choices for next time. Or, from
+the command line, where the file name's extension picks the format:
 
 ```sh
 target/release/debussy MySong.debussy --export mix.wav     # 24-bit WAV

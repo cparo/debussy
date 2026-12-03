@@ -300,7 +300,8 @@ fn boxed(kind: &[u8; 4], body: &[&[u8]]) -> Vec<u8> {
 }
 
 /// Writes in `file`, an MPEG-4 file just made, that its audio is `frames` long after a delay of
-/// `delay`, with `padding` after it, as the gapless comment.
+/// `delay`, with `padding` after it, as the gapless comment. The file is also marked `M4A `, without
+/// which AudioToolbox does not read the comment.
 ///
 /// # Errors
 ///
@@ -313,6 +314,9 @@ pub(super) fn write_gapless(
     frames: u64,
 ) -> Result<(), Error> {
     let unexpected = |what: &str| Error::Platform(format!("the new AAC file has {what}"));
+    if read_at(file, 4, 4)? != b"ftyp" {
+        return Err(unexpected("no type at its start"));
+    }
     let end = file.seek(SeekFrom::End(0))?;
     let movie = boxes(file, 0..end, Some(b"moov"))?
         .pop()
@@ -356,6 +360,8 @@ pub(super) fn write_gapless(
     }
     file.seek(SeekFrom::Start(movie.start))?;
     file.write_all(&index)?;
+    file.seek(SeekFrom::Start(8))?;
+    file.write_all(b"M4A ")?;
     file.flush()?;
     Ok(())
 }
@@ -570,10 +576,13 @@ pub(super) mod tests {
 
     #[test]
     fn test_write_gapless_is_read_back() -> TestResult {
-        let mut written = Cursor::new(file(&Parts {
+        let mut made = file(&Parts {
             edits: vec![(100, 5)],
             ..Parts::default()
-        }));
+        });
+        // As Windows marks it.
+        made[8..12].copy_from_slice(b"mp42");
+        let mut written = Cursor::new(made);
         write_gapless(&mut written, 2112, 100, 2788)?;
         let want = Timing {
             rate: 48_000,
@@ -582,6 +591,7 @@ pub(super) mod tests {
             cut: true,
         };
         assert_eq!(read(&mut written)?, want);
+        assert_eq!(written.get_ref().get(4..12), Some(&b"ftypM4A "[..]));
         // Only once: a file with comments, or with its index elsewhere, is left as it is.
         let before = written.get_ref().clone();
         assert!(write_gapless(&mut written, 0, 0, 1).is_err());
