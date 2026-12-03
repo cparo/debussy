@@ -102,6 +102,18 @@ Recording counts in one bar first, with the click, even when the click is off; t
 shows **Count-in**. Pick **Off** or **2 bars** in the click dialog. The take starts where the playhead
 is, after the count-in.
 
+## MIDI tracks
+
+1. While stopped, click **+** below the tracks and choose **MIDI track**.
+2. Open the track's ≡ menu and choose an **Instrument**, or a **MIDI Out** port to play a hardware
+   synth. Until you do, the track is silent.
+3. Click **Arm** and choose your keyboard as the input. With **Monitor** on you hear what you play.
+4. Record as for audio. Notes you play during the count-in are heard but not recorded.
+
+To tighten the timing, stop, select a range over the track and press **Q**: pick a grid and a
+strength, then click **Quantize**. **Key…** in the ≡ menu sets which notes the track labels, or
+names each pitch for drums.
+
 ## Routing and effects
 
 The board on the right shows how tracks reach the output: add mixers, buses, effects and
@@ -144,6 +156,5 @@ be refused; unzip it and open the project instead.
 
 ## Not yet available
 
-Punch-in and loop recording, editing clips in the window, and automation. MIDI tracks and their
-clips cannot yet be made or recorded in the window, so until they can, the synthesizer has no
-notes to play.
+Punch-in and loop recording, moving and trimming clips in the window, and drawing or editing single
+MIDI notes.
