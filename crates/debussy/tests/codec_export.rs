@@ -140,6 +140,7 @@ fn check_sine(
 }
 
 #[test]
+#[cfg_attr(target_os = "windows", ignore = "Windows has no codecs yet (#241)")]
 fn test_aac_export_at_every_offered_bit_rate_decodes_to_the_sine() -> Result<(), Box<dyn Error>> {
     let dir = std::env::temp_dir().join(format!("aac-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
