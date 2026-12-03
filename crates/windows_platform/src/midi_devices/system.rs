@@ -37,7 +37,7 @@ pub(super) type OnBytes = Box<dyn Fn(u64, Option<&[u8]>) + Send + Sync>;
 /// Why a port could not be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum OpenError {
-    /// Windows would not give it, as when another program has it.
+    /// Windows would not give it, as when another program has it. It does not say which reason it is.
     InUse,
     /// Anything else, in Windows' words.
     Failed(String),

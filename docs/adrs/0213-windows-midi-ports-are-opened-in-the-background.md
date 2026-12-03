@@ -21,8 +21,8 @@ while a driver may give a port to one opening only.
   and counts its own drops.
 - **Reconnecting:** a port is closed when its endpoint goes, and opened when one with the same id is there. If it cannot
   be opened it is tried again after 500 ms, then every 2 s.
-- **A refusal** is reported from the second try on, once, by `take_error`: as `NotAllowed`, saying that another program
-  may have the port, for an access, sharing or busy error, or when Windows gives no port and no error; as
+- **A refusal** is reported from the second try on, once, by `take_error`: as `NotAllowed`, asking whether another program
+  has the port, for an access, sharing or busy error, or when Windows gives no port and no error; as
   `Platform` with Windows' words for anything else. `MidiOutput` gains `take_error`, which on macOS
   reports nothing.
 - **The app** shows a refusal on the status line, and marks an output lost. It says nothing new when an endpoint
@@ -42,5 +42,6 @@ while a driver may give a port to one opening only.
 - A message sent in the moments before its port is open is refused, and the app sends All Notes Off first once it is.
 - One output's silence silences the notes of others on the same port, as on macOS.
 - An opening that Windows never finishes stops every later one, until Debussy is started again. The window goes on.
-- That a port in use shows up as one of those errors is from Microsoft's samples and the meaning of the codes; it
-  is to be checked on a PC.
+- That a port in use shows up as one of those errors comes from the meaning of the codes and is to be checked on
+  a PC. Other causes look the same: the test runner lists the Microsoft GS Wavetable Synth, does not give its
+  port, and has no other program using it. So the message does not say that one is.

@@ -58,8 +58,8 @@ impl Refusal {
     fn new(name: &str, error: &OpenError) -> Self {
         let message = match error {
             OpenError::InUse => format!(
-                "The MIDI port \"{name}\" could not be opened: another program may be using it. \
-                 Close that program; Debussy keeps trying"
+                "The MIDI port \"{name}\" could not be opened. If another program is using it, close \
+                 that program; Debussy keeps trying"
             ),
             OpenError::Failed(why) => {
                 format!("The MIDI port \"{name}\" could not be opened: {why}")
