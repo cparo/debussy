@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# The Visual C++ runtime is linked into every Windows program: a PC may not have it (ADR-0220). A
+# RUSTFLAGS environment variable would replace this.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

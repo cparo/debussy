@@ -44,8 +44,12 @@ jobs:
       - run: cargo test -p debussy --test window -- --ignored --test-threads 1 --nocapture
         timeout-minutes: 15
       # Only a release build has no console of its own.
-      - run: cargo test --release -p debussy --test command_line --test window -- --include-ignored --test-threads 1 --nocapture
+      - run: cargo test --release -p debussy --test command_line --test window --test windows_exe -- --include-ignored --test-threads 1 --nocapture
         timeout-minutes: 40
+      # The same program, zipped as a release is.
+      - run: cargo xtask bundle --zip
+      - run: crates/debussy/windows/check_zip.ps1 -Zip "target/release/Debussy-$(cargo xtask version)-windows-x86_64.zip"
+        timeout-minutes: 10
 
   windows-msrv:
     name: Windows MSRV (1.90)

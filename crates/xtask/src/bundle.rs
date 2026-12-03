@@ -1,7 +1,9 @@
-//! `cargo xtask bundle`: assembles `Debussy.app` from the release `debussy` binary, the
-//! `Info.plist` template and the licence notices, signs it ad hoc, and with `--zip` zips it for a
-//! release. See docs/architecture/platform.md "App bundle" and "Releases".
+//! `cargo xtask bundle`: assembles what a release ships for the system it runs on, and with `--zip`
+//! zips it. On macOS that is `Debussy.app`: the release `debussy` binary, the `Info.plist` template and
+//! the licence notices, signed ad hoc. On Windows it is a `Debussy` folder of `debussy.exe` and the
+//! notices. See docs/architecture/platform.md "App bundle", "Windows program" and "Releases".
 
+use std::env::consts::{ARCH, OS};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,8 +19,14 @@ const VERSION_TABLE: &str = "[workspace.package]";
 /// The placeholder in the template replaced by the version.
 const VERSION_PLACEHOLDER: &str = "@VERSION@";
 
-/// Builds `debussy` in release mode and writes `target/release/Debussy.app`. Returns its path.
+/// Builds `debussy` in release mode and writes `target/release/Debussy.app`, or on Windows the folder
+/// `target/release/Debussy`. Returns its path.
 pub fn build(root: &Path) -> Result<PathBuf> {
+    let assemble = match OS {
+        "macos" => assemble_app,
+        "windows" => assemble_folder,
+        other => bail!("Debussy is not released for {other}"),
+    };
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     run(
         Command::new(cargo)
@@ -26,22 +34,25 @@ pub fn build(root: &Path) -> Result<PathBuf> {
             .current_dir(root),
         "cargo build --release -p debussy",
     )?;
+    assemble(root)
+}
 
+/// Writes `Debussy.app` from the built binary.
+fn assemble_app(root: &Path) -> Result<PathBuf> {
     let version = version(root)?;
     let template = fs::read_to_string(root.join(TEMPLATE)).context(TEMPLATE)?;
     let plist = info_plist(&template, &version)?;
 
     let app = root.join("target/release/Debussy.app");
-    if app.exists() {
-        fs::remove_dir_all(&app).with_context(|| format!("removing {}", app.display()))?;
-    }
+    remove_dir(&app)?;
     let macos = app.join("Contents/MacOS");
     fs::create_dir_all(&macos).with_context(|| format!("creating {}", macos.display()))?;
     fs::write(app.join("Contents/Info.plist"), plist).context("writing Info.plist")?;
     fs::copy(root.join("target/release/debussy"), macos.join("debussy"))
         .context("copying the debussy binary")?;
     // Resources go in before signing: the signature seals them.
-    crate::notices::write(root, &app.join("Contents/Resources"))?;
+    let resources = app.join("Contents/Resources");
+    crate::notices::write(root, "aarch64-apple-darwin", &resources)?;
 
     run(
         Command::new("codesign")
@@ -52,34 +63,72 @@ pub fn build(root: &Path) -> Result<PathBuf> {
     Ok(app)
 }
 
-/// Zips a built `app` beside it as `Debussy-<version>-macos-arm64.zip` with `ditto`, which keeps
-/// the signature and extended attributes. Returns the zip's path. Fails on a host that is not
-/// Apple silicon, since the name promises arm64.
-pub fn zip(root: &Path, app: &Path) -> Result<PathBuf> {
-    if std::env::consts::ARCH != "aarch64" {
-        bail!(
-            "the release zip is for Apple silicon; this host is {}",
-            std::env::consts::ARCH
-        );
-    }
-    let dir = app.parent().context("the app has no parent directory")?;
-    let zip = dir.join(zip_name(&version(root)?));
+/// Writes the Windows `Debussy` folder from the built program.
+fn assemble_folder(root: &Path) -> Result<PathBuf> {
+    let folder = root.join("target/release/Debussy");
+    remove_dir(&folder)?;
+    crate::notices::write(root, "x86_64-pc-windows-msvc", &folder)?;
+    fs::copy(
+        root.join("target/release/debussy.exe"),
+        folder.join("debussy.exe"),
+    )
+    .context("copying debussy.exe")?;
+    Ok(folder)
+}
+
+/// Zips what [`build`] built, at `bundle`, beside it as `Debussy-<version>-<system>.zip`, with the
+/// system's own tool. Returns the zip's path. Fails on a host whose processor is not the one the name
+/// promises.
+pub fn zip(root: &Path, bundle: &Path) -> Result<PathBuf> {
+    let dir = bundle.parent().context("the bundle has no parent folder")?;
+    let name = bundle.file_name().context("the bundle has no name")?;
+    let zip = dir.join(zip_name(&version(root)?, OS, ARCH)?);
     if zip.exists() {
         fs::remove_file(&zip).with_context(|| format!("removing {}", zip.display()))?;
     }
-    run(
-        Command::new("ditto")
-            .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
-            .arg(app)
-            .arg(&zip),
-        "ditto",
-    )?;
+    if OS == "windows" {
+        // By its full path: a `tar` found by name may be GNU tar, which writes no zips.
+        let system = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
+        let tar = Path::new(&system).join("System32").join("tar.exe");
+        run(
+            Command::new(tar)
+                .args(["--format", "zip", "-cf"])
+                .arg(&zip)
+                .arg("-C")
+                .arg(dir)
+                .arg(name),
+            "Windows' tar.exe",
+        )?;
+    } else {
+        // `ditto` keeps the signature and extended attributes.
+        run(
+            Command::new("ditto")
+                .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
+                .arg(bundle)
+                .arg(&zip),
+            "ditto",
+        )?;
+    }
     Ok(zip)
 }
 
-/// The release zip's file name for `version`.
-fn zip_name(version: &str) -> String {
-    format!("Debussy-{version}-macos-arm64.zip")
+/// The release zip's file name for `version`, built on a system and processor as
+/// [`std::env::consts`] names them.
+fn zip_name(version: &str, os: &str, arch: &str) -> Result<String> {
+    let built_for = match (os, arch) {
+        ("macos", "aarch64") => "macos-arm64",
+        ("windows", "x86_64") => "windows-x86_64",
+        _ => bail!("the release zips are for Apple silicon and Windows x86-64, not {os} {arch}"),
+    };
+    Ok(format!("Debussy-{version}-{built_for}.zip"))
+}
+
+/// Deletes the folder at `path` with what is in it, if it is there.
+fn remove_dir(path: &Path) -> Result<()> {
+    if path.exists() {
+        fs::remove_dir_all(path).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Runs a command, failing if it does not succeed.
@@ -157,8 +206,23 @@ mod tests {
     }
 
     #[test]
-    fn test_zip_name_carries_version_and_platform() {
-        assert_eq!(zip_name("0.1.0"), "Debussy-0.1.0-macos-arm64.zip");
+    fn test_zip_name_carries_version_and_platform() -> Result<(), Box<dyn Error>> {
+        assert_eq!(
+            zip_name("0.1.0", "macos", "aarch64")?,
+            "Debussy-0.1.0-macos-arm64.zip"
+        );
+        assert_eq!(
+            zip_name("0.1.0", "windows", "x86_64")?,
+            "Debussy-0.1.0-windows-x86_64.zip"
+        );
+        for (os, arch) in [
+            ("macos", "x86_64"),
+            ("windows", "aarch64"),
+            ("linux", "x86_64"),
+        ] {
+            assert!(zip_name("0.1.0", os, arch).is_err(), "{os} {arch}");
+        }
+        Ok(())
     }
 
     #[test]

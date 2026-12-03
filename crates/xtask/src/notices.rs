@@ -1,5 +1,5 @@
-//! The third-party licence notices shipped inside `Debussy.app`: the licence files of every crate
-//! linked into the `debussy` binary for Apple silicon, copied verbatim, or, for a crate that ships
+//! The third-party licence notices shipped with Debussy: the licence files of every crate linked into
+//! the `debussy` binary for the target being released, copied verbatim, or, for a crate that ships
 //! none, the standard text of a licence its expression offers. See
 //! docs/architecture/platform.md "Releases".
 
@@ -14,9 +14,7 @@ use crate::json::{self, Value};
 
 /// The package whose shipped dependencies the notices cover.
 const ROOT_PACKAGE: &str = "debussy";
-/// The target the release is built for.
-const TARGET: &str = "aarch64-apple-darwin";
-/// The notices file's name inside `Contents/Resources`.
+/// The notices file's name.
 pub const NOTICES_FILE: &str = "THIRD-PARTY-NOTICES.txt";
 /// Debussy's own licence files, at the repository root, copied beside the notices.
 pub const OWN_LICENSES: &[&str] = &["LICENSE-MIT", "LICENSE-APACHE"];
@@ -28,6 +26,8 @@ const OVERRIDES: &[(&str, &str)] = &[(
     "hexf-parse",
     "CC0-1.0: a public-domain dedication, which requires no notice",
 )];
+/// The Boost Software License 1.0, which names no copyright holder.
+const BOOST: &str = include_str!("../licences/BSL-1.0.txt");
 /// The line of [`OWN_LICENSES`]' MIT text that names the copyright holders.
 const MIT_COPYRIGHT_PREFIX: &str = "Copyright (c)";
 
@@ -55,21 +55,25 @@ pub struct StandardTexts {
     pub mit: String,
     /// The Apache License 2.0, which names no copyright holder.
     pub apache: String,
+    /// The Boost Software License 1.0, which names no copyright holder.
+    pub boost: String,
 }
 
 impl StandardTexts {
-    /// Debussy's own licence files at `root`, which are the standard texts.
+    /// Debussy's own licence files at `root`, which are the standard texts, and [`BOOST`].
     fn read(root: &Path) -> Result<Self> {
         let read =
             |name: &str| fs::read_to_string(root.join(name)).with_context(|| name.to_string());
         Ok(Self {
             mit: read("LICENSE-MIT")?,
             apache: read("LICENSE-APACHE")?,
+            boost: BOOST.into(),
         })
     }
 
     /// The text of a licence `expression` offers, for a crate by `authors`: MIT if offered, else
-    /// Apache-2.0. `None` if it offers neither or requires more than one licence (`AND`, `WITH`).
+    /// Apache-2.0, else BSL-1.0. `None` if it offers none of them or requires more than one licence
+    /// (`AND`, `WITH`).
     fn for_expression(&self, expression: &str, authors: &[String]) -> Result<Option<String>> {
         let tokens: Vec<&str> = expression
             .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '/'))
@@ -103,13 +107,17 @@ impl StandardTexts {
             }
             return Ok(Some(text));
         }
-        Ok(tokens.contains(&"Apache-2.0").then(|| self.apache.clone()))
+        let others = [("Apache-2.0", &self.apache), ("BSL-1.0", &self.boost)];
+        Ok(others
+            .into_iter()
+            .find(|(name, _)| tokens.contains(name))
+            .map(|(_, text)| text.clone()))
     }
 }
 
-/// Runs `cargo metadata` in `root` and writes the notices and Debussy's own licence files into
-/// `resources`.
-pub fn write(root: &Path, resources: &Path) -> Result<()> {
+/// Runs `cargo metadata` in `root` and writes the notices for `target`, such as
+/// `aarch64-apple-darwin`, and Debussy's own licence files into `folder`.
+pub fn write(root: &Path, target: &str, folder: &Path) -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let output = Command::new(cargo)
         .args([
@@ -117,7 +125,7 @@ pub fn write(root: &Path, resources: &Path) -> Result<()> {
             "--format-version",
             "1",
             "--filter-platform",
-            TARGET,
+            target,
             "--offline",
         ])
         .current_dir(root)
@@ -131,11 +139,10 @@ pub fn write(root: &Path, resources: &Path) -> Result<()> {
     }
     let text = String::from_utf8(output.stdout).context("cargo metadata output is not UTF-8")?;
     let notices = render(&collect(&text)?, &StandardTexts::read(root)?)?;
-    fs::create_dir_all(resources).with_context(|| format!("creating {}", resources.display()))?;
-    fs::write(resources.join(NOTICES_FILE), notices).context("writing the notices")?;
+    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    fs::write(folder.join(NOTICES_FILE), notices).context("writing the notices")?;
     for name in OWN_LICENSES {
-        fs::copy(root.join(name), resources.join(name))
-            .with_context(|| format!("copying {name}"))?;
+        fs::copy(root.join(name), folder.join(name)).with_context(|| format!("copying {name}"))?;
     }
     Ok(())
 }
@@ -389,6 +396,7 @@ mod tests {
         StandardTexts {
             mit: "MIT License\n\nCopyright (c) 2026 Debussy\n\nPermission is granted.\n".into(),
             apache: "Apache License\n".into(),
+            boost: "Boost\n".into(),
         }
     }
 
@@ -430,13 +438,15 @@ mod tests {
     }
 
     #[test]
-    fn test_for_expression_picks_mit_then_apache() -> Result<(), Box<dyn Error>> {
+    fn test_for_expression_picks_mit_then_apache_then_boost() -> Result<(), Box<dyn Error>> {
         let texts = standard();
         let authors = ["Ada".to_string(), "Grace".to_string()];
         let pick = |e| texts.for_expression(e, &authors);
         assert!(pick("Zlib OR Apache-2.0 OR MIT")?.is_some_and(|t| t.contains("(c) Ada, Grace")));
         assert!(pick("MIT/Apache-2.0")?.is_some_and(|t| t.starts_with("MIT")));
         assert_eq!(pick("Apache-2.0")?.as_deref(), Some("Apache License\n"));
+        assert_eq!(pick("BSL-1.0 OR Apache-2.0")?, pick("Apache-2.0")?);
+        assert_eq!(pick("BSL-1.0")?.as_deref(), Some("Boost\n"));
         assert_eq!(pick("(MIT OR Apache-2.0) AND Unicode-3.0")?, None);
         assert_eq!(pick("Apache-2.0 WITH LLVM-exception")?, None);
         assert_eq!(pick("BSD-3-Clause")?, None);

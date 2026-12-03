@@ -28,8 +28,10 @@ Usage: cargo xtask <command>
 
 Commands:
   bundle [--zip]                 Build target/release/Debussy.app (release build, Info.plist,
-                                 licence notices, ad-hoc signature); --zip also writes
-                                 target/release/Debussy-<version>-macos-arm64.zip
+                                 licence notices, ad-hoc signature), or on Windows the folder
+                                 target/release/Debussy (debussy.exe and the notices); --zip also
+                                 writes target/release/Debussy-<version>-macos-arm64.zip, or
+                                 Debussy-<version>-windows-x86_64.zip
   version                        Print the workspace version
   check                          Check docs (line budgets, docs/architecture/ citations and
                                  links, the ADR index, the architecture table of contents) and
@@ -67,10 +69,10 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
                 [flag] if flag == "--zip" => true,
                 _ => bail!("bundle takes only --zip"),
             };
-            let app = bundle::build(&root)?;
-            println!("built {}", app.display());
+            let built = bundle::build(&root)?;
+            println!("built {}", built.display());
             if zip {
-                println!("zipped {}", bundle::zip(&root, &app)?.display());
+                println!("zipped {}", bundle::zip(&root, &built)?.display());
             }
             Ok(ExitCode::SUCCESS)
         }
