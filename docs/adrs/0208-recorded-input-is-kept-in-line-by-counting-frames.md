@@ -51,7 +51,9 @@ output's.
 treats as in force reads on the design. Its statuses were read by an agent under Chris Paro's rule, and
 no person has checked them. It marks as Unclear nine published applications that were never granted, and
 one of the family members is pending. Both are for Chris Paro to confirm. The note's "As built" section
-compares the gap handling above, which the note's design did not spell out.
+describes the gap handling above, which the note's design did not spell out. Two later checks by other
+agents found that no granted patent they read, eight of them new, reads on the code. The pending
+CN116458136A is clearly avoided only by never smoothing a timestamp.
 
 ## Alternatives considered
 

@@ -108,7 +108,8 @@ device's capture time of the first frame read. From when reading begins, that fr
 playback must stay the same whatever either stream misses: missing input is silence, and input that
 came late, or during a pause in the output, is discarded. Timestamps must not be averaged or smoothed,
 nothing is resampled, and latency is not measured from recorded sound. Only if input keeps falling
-short, or piling up, is the place to read from chosen again
+short, or piling up, is the place to read from chosen again. The input kept waiting may grow then, and
+must not shrink again while the stream runs
 ([ADR-0208](../adrs/0208-recorded-input-is-kept-in-line-by-counting-frames.md)).
 
 Opening a device with its inputs returns once input is being read, or fails after 2 s. An input that gives

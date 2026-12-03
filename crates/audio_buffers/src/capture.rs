@@ -216,7 +216,8 @@ pub struct CaptureReader {
     position: u64,
     /// Frames still to come whose place has passed, to be discarded.
     late: u64,
-    /// Frames left waiting when reading begins, against packets that come late.
+    /// Frames left waiting when reading begins, against packets that come late. It only grows: making
+    /// it shrink again needs a new patent check (`docs/research/input-output-alignment-patents.md`).
     cushion: usize,
     /// The most frames asked for at once: all the output holds, as at first when it is empty.
     whole: usize,
