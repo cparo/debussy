@@ -207,10 +207,10 @@ enum Entry {
 
 /// Unpacks the archive at `archive` into `projects_dir` and returns the new bundle's path: the
 /// archive's `<name>.debussy`, its name changed where Windows would refuse it, or the first free
-/// `<name> <n>.debussy`. The archive is checked
-/// as untrusted input (`docs/architecture/archives.md` "Project archives"), and at most
-/// `max_bytes` are written; any failure leaves nothing behind. The bundle is not opened: the
-/// caller opens it, which applies the usual load checks.
+/// `<name> <n>.debussy`. The archive is checked as untrusted input
+/// (`docs/architecture/archives.md` "Project archives"), and at most `max_bytes` are written; any
+/// failure leaves nothing behind. The bundle is not opened: the caller opens it, which applies the
+/// usual load checks.
 ///
 /// # Errors
 ///

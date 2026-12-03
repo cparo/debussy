@@ -32,6 +32,8 @@ faults, each reproduced in a test on macOS first:
 - **Names differing only by case are accepted where `audio/` holds a file of each name.** Only a
   case-sensitive disk can, and Debussy itself made such projects there: the rule for what shipped in a
   release is that it keeps working. An archive of one is not written, since it could not be opened.
+  A recording marker is read the same way, so takes a crash cut off there are still recovered, not
+  deleted with the marker.
 - **New names** differ by more than case from every file in `audio/` and from each other. They use a
   looser comparison than the refusals do (`ß` and `ss` count as one), as some disks do.
 
@@ -47,5 +49,6 @@ faults, each reproduced in a test on macOS first:
 ## Consequences
 
 - A version's file held from its deletion until the project has closed still brings the version back.
+  Whether to record deletions is left to #251.
 - On a case-sensitive disk, a project using two such names can be neither archived nor copied to an
   ordinary disk. Recording or importing the audio again gives names that work.

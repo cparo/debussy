@@ -380,3 +380,64 @@ fn test_open_removes_a_stray_journal() -> Result<(), Box<dyn Error>> {
     assert!(!exists(&path, "old.midilog"));
     Ok(())
 }
+
+#[test]
+fn test_open_recovers_takes_differing_only_by_case_where_the_disk_holds_both()
+-> Result<(), Box<dyn Error>> {
+    let (path, mut bundle, mut session, mono, _) = bundle("case")?;
+    let other = session.add_track("vox", Layout::Mono)?;
+    bundle.save(&session)?;
+    let audio = bundle.audio_dir();
+    crashed_take(&audio.join("Vox.wav"), 100)?;
+    // Only a case-sensitive disk has room for the second.
+    let both = crashed_take(&audio.join("vox.wav"), 100).is_ok();
+    let marker = Recording {
+        tracks: vec![
+            (mono, vec!["Vox.wav".into()]),
+            (other, vec!["vox.wav".into()]),
+        ],
+        ..recording(
+            mono,
+            other,
+            Some(RecordingStart {
+                start_frame: 0,
+                plan_latency: 0,
+            }),
+        )
+    };
+    bundle.mark_recording(&marker)?;
+    drop(bundle);
+    let (mut bundle, _) = Bundle::open(&path)?;
+    let recovery = bundle.take_recovery().ok_or("nothing was recovered")?;
+    match recovery {
+        Recovery::Takes(pass) => assert!(both && pass.tracks.len() == 2, "{pass:?}"),
+        Recovery::Discarded { reason } => assert!(!both, "{reason}"),
+    }
+    Ok(())
+}
+
+#[test]
+fn test_open_does_not_place_a_used_take_named_with_other_case() -> Result<(), Box<dyn Error>> {
+    let (path, mut bundle, mut session, mono, stereo) = bundle("used-case")?;
+    let file = AudioFile {
+        name: "vox.wav".into(),
+        frames: 100,
+    };
+    session.add_clip(mono, Clip::new(Source::Mono(file), 0, 100, 0))?;
+    bundle.save(&session)?;
+    let audio = bundle.audio_dir();
+    crashed_take(&audio.join("vox.wav"), 100)?;
+    let one_file = audio.join("Vox.wav").exists();
+    let start = RecordingStart {
+        start_frame: 0,
+        plan_latency: 0,
+    };
+    let mut marker = recording(mono, stereo, Some(start));
+    marker.tracks.truncate(1);
+    bundle.mark_recording(&marker)?;
+    drop(bundle);
+    let (mut bundle, _) = Bundle::open(&path)?;
+    assert_eq!(bundle.take_recovery().is_none(), one_file);
+    assert!(audio.join("vox.wav").exists());
+    Ok(())
+}

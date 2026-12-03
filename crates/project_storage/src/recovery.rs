@@ -4,7 +4,7 @@
 //! The marker and the MIDI take journals it names are untrusted input: they are read within
 //! fixed limits, and a marker that breaks any of them is discarded, never refusing the bundle.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -163,7 +163,7 @@ pub(crate) fn recover(
     if !marker.exists() {
         return (None, BTreeSet::new());
     }
-    let found = read(&marker).and_then(|saved| place(&saved, audio, session, sample_rate));
+    let found = read(&marker, audio).and_then(|saved| place(&saved, audio, session, sample_rate));
     match found {
         Ok(Some(pass)) => {
             let keep = pass
@@ -187,8 +187,19 @@ pub(crate) fn recover(
     }
 }
 
-/// Reads and checks the marker's shape and limits.
-fn read(path: &Path) -> Result<SavedRecording, String> {
+/// Whether the names `a` and `b` reach one file in `audio`, which the file system decides: some
+/// take names that differ only by case for one, and others keep a take under each.
+fn is_same_file(audio: &Path, a: &str, b: &str) -> bool {
+    a == b
+        || (case_key(a) == case_key(b)
+            && matches!(
+                (audio.join(a).canonicalize(), audio.join(b).canonicalize()),
+                (Ok(a), Ok(b)) if a == b
+            ))
+}
+
+/// Reads and checks the marker's shape and limits, its files being in `audio`.
+fn read(path: &Path, audio: &Path) -> Result<SavedRecording, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
     file.take(MAX_RECORDING_BYTES + 1)
@@ -204,7 +215,7 @@ fn read(path: &Path) -> Result<SavedRecording, String> {
     if saved.tracks.len() > MAX_TRACKS {
         return Err(format!("the marker names over {MAX_TRACKS} tracks"));
     }
-    let mut names = BTreeSet::new();
+    let mut names: BTreeMap<String, &str> = BTreeMap::new();
     let mut tracks = BTreeSet::new();
     for track in &saved.tracks {
         let journal = is_journal_entry(&track.files);
@@ -222,7 +233,10 @@ fn read(path: &Path) -> Result<SavedRecording, String> {
             if !is_plain_file_name(name) || !name.to_ascii_lowercase().ends_with(extension) {
                 return Err(format!("{name:?} is not a plain {extension} file name"));
             }
-            if !names.insert(case_key(name)) {
+            if names
+                .insert(case_key(name), name)
+                .is_some_and(|other| is_same_file(audio, other, name))
+            {
                 return Err(format!("the marker names {name:?} twice"));
             }
         }
@@ -247,11 +261,15 @@ fn place(
     let Some(start) = saved.start else {
         return Err("the crash came before capture began".into());
     };
-    let referenced: BTreeSet<String> = session
-        .referenced_files()
-        .into_iter()
-        .map(case_key)
-        .collect();
+    let mut referenced: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for name in session.referenced_files() {
+        referenced.entry(case_key(name)).or_default().push(name);
+    }
+    let is_used = |file: &String| {
+        referenced
+            .get(&case_key(file))
+            .is_some_and(|names| names.iter().any(|name| is_same_file(audio, name, file)))
+    };
     let mut placed = false;
     let mut journal_gone = false;
     let mut tracks = Vec::new();
@@ -283,7 +301,7 @@ fn place(
             (TrackKind::Audio(layout), files)
                 if !is_journal_entry(files) && layout.channels() == files.len() =>
             {
-                if files.iter().any(|f| referenced.contains(&case_key(f))) {
+                if files.iter().any(is_used) {
                     placed = true;
                     continue;
                 }

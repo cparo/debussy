@@ -525,20 +525,14 @@ fn is_missing(error: &Error) -> bool {
 /// Refuses audio file names in `session` that differ only by case, unless `audio` holds a file of
 /// each name: where a file system takes both for one file, one track's audio would be another's.
 fn check_case(session: &Session, audio: &Path) -> Result<(), String> {
-    let clashes = case_clashes(session.referenced_files());
-    if clashes.is_empty() {
-        return Ok(());
-    }
-    let listed: BTreeSet<String> = fs::read_dir(audio)
-        .map(|entries| {
-            entries
-                .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    match clashes
+    let two_files =
+        |a: &str, b: &str| match (audio.join(a).canonicalize(), audio.join(b).canonicalize()) {
+            (Ok(a), Ok(b)) => a != b,
+            _ => false,
+        };
+    match case_clashes(session.referenced_files())
         .iter()
-        .find(|(a, b)| !listed.contains(*a) || !listed.contains(*b))
+        .find(|(a, b)| !two_files(a, b))
     {
         Some((a, b)) => Err(format!(
             "the audio file names {a:?} and {b:?} differ only by case"
