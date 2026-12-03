@@ -13,7 +13,7 @@ use import_export::{
     WavDepth, export, import, import_sample,
 };
 use platform_interfaces::test_doubles::{FakeCodecs, FakeFile};
-use platform_interfaces::{CodecFormat, FlacDepth, SourceInfo};
+use platform_interfaces::{AacEncoding, CodecFormat, FlacDepth, SourceInfo};
 use signal_graph::{Config, Graph};
 use wav_files::{Channels, SampleFormat, Spec, WavReader, WavWriter};
 
@@ -440,6 +440,41 @@ fn test_export_compressed_through_codecs() -> Result<(), Box<dyn Error>> {
         (encoded.info.format, encoded.info.channels),
         (CodecFormat::Aac, 1)
     );
+    Ok(())
+}
+
+#[test]
+fn test_export_aac_fits_the_encoder() -> Result<(), Box<dyn Error>> {
+    let dir = scratch("export-aac-fits")?;
+    let aac = dir.join("mix.m4a");
+    // An encoder of 16-bit samples at half the project's rate.
+    let codecs = FakeCodecs::new().with_aac(AacEncoding {
+        bitrates_kbps: &[192],
+        default_kbps: 192,
+        sample_rates: Some(&[24_000]),
+        sixteen_bit: true,
+    });
+    let (left, _) = export_project(
+        ExportFormat::Aac { bitrate_kbps: 192 },
+        ExportChannels::Stereo,
+        &aac,
+        &codecs,
+    )?;
+    let encoded = codecs.file(&aac).ok_or("nothing encoded")?;
+    assert_eq!(encoded.info.sample_rate, 24_000);
+    assert_eq!(encoded.info.frames, Some(left.len() as u64 / 2));
+    assert!(
+        encoded
+            .samples
+            .iter()
+            .all(|s| (s * 32_768.0).fract() == 0.0)
+    );
+    // Every other frame of the mix, to within the dither and what is left of the filter's delay:
+    // at 500 Hz, half a frame of 24 kHz is 0.07 of the height.
+    for (n, frame) in encoded.samples.chunks(2).enumerate().take(2800).skip(200) {
+        let (got, want) = (frame[0], left[2 * n]);
+        assert!((got - want).abs() < 0.07, "frame {n}: {got}, not {want}");
+    }
     Ok(())
 }
 

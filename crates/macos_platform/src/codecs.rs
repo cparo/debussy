@@ -16,7 +16,8 @@ use objc2_core_audio_types::{
     kAudioFormatMPEGLayer3,
 };
 use platform_interfaces::{
-    CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, Error, FlacDepth, SourceInfo,
+    AacEncoding, CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, Error, FlacDepth,
+    SourceInfo,
 };
 
 use crate::sys::{ExtAudioFile, Status, float_format, format_info};
@@ -132,6 +133,15 @@ impl Codecs for MacCodecs {
 
     fn can_encode(&self, format: CodecFormat) -> bool {
         format != CodecFormat::Mp3
+    }
+
+    fn aac_encoding(&self) -> Option<AacEncoding> {
+        Some(AacEncoding {
+            bitrates_kbps: &[128, 192, 256],
+            default_kbps: 256,
+            sample_rates: None,
+            sixteen_bit: false,
+        })
     }
 
     fn decode(&self, path: &Path) -> Result<Box<dyn Decoder>, Error> {

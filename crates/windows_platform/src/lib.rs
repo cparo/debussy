@@ -22,6 +22,7 @@ mod devices;
 pub mod documents;
 pub mod folders;
 mod midi_devices;
+mod sys;
 
 pub use codecs::WindowsCodecs;
 pub use devices::WindowsDevices;

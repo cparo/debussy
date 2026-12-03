@@ -2,6 +2,7 @@
 # for byte.
 * text=auto eol=lf
 *.ico binary
+*.m4a binary
 *.png binary
 *.wav binary
 *.zip binary

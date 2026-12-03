@@ -534,8 +534,8 @@ mod tests {
         fn export_settings(&mut self) -> crate::ExportSettings {
             crate::ExportSettings::default()
         }
-        fn mp3_available(&mut self) -> bool {
-            false
+        fn export_offer(&mut self) -> crate::ExportOffer {
+            crate::ExportOffer::default()
         }
         fn archive(&mut self, _: &Session) -> Result<Option<String>, String> {
             Ok(None)

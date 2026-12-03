@@ -28,7 +28,9 @@ mod error;
 mod midi_io;
 pub mod test_doubles;
 
-pub use codec::{CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, FlacDepth, SourceInfo};
+pub use codec::{
+    AacEncoding, CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, FlacDepth, SourceInfo,
+};
 pub use device::{
     AudioCallback, AudioDevices, AudioStream, Buffers, DeviceId, DeviceInfo, Latency, StreamConfig,
 };

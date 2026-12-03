@@ -14,9 +14,10 @@ use audio_buffers::Layout;
 use audio_engine::{NoteSink, Processor, TakeInfo, TakeSink};
 use audio_engine::{Streams, TrackFeed, TrackFeeds};
 use debussy_ui::{
-    ClickPreferences, DeviceChoice, ExportKind, ExportSettings, ImportedTrack, MidiInputChoice,
-    MidiOutRoute, MidiOutputChoice, MidiTakeFile, PassMarker, Recovered, RecoveredMidi,
-    RecoveredPass, SampleImport, Services, Spectrum, TakeFiles, TakeStatus, Takes, spectrum_bands,
+    ClickPreferences, DeviceChoice, ExportKind, ExportOffer, ExportSettings, ImportedTrack,
+    MidiInputChoice, MidiOutRoute, MidiOutputChoice, MidiTakeFile, PassMarker, Recovered,
+    RecoveredMidi, RecoveredPass, SampleImport, Services, Spectrum, TakeFiles, TakeStatus, Takes,
+    spectrum_bands,
 };
 use disk_streaming::{
     FrameSource, Recorder, RecorderConfig, Streamer, StreamerConfig, TakeEvent, TimelineSource,
@@ -25,7 +26,9 @@ use disk_streaming::{
 use engine_bridge::{ClickSound, track_renderers};
 use import_export::{Lame, import, import_sample, name_key, safe_stem, unique_names};
 use midi::{LIVE_QUEUE_CAPACITY, LiveInput, OutProducer};
-use platform_interfaces::{MidiDevices, MidiDirection, MidiEndpointId, MidiInput};
+use platform_interfaces::{
+    CodecFormat, Codecs, MidiDevices, MidiDirection, MidiEndpointId, MidiInput,
+};
 use project_model::{MAX_ZONES, Session, Source, State, TrackId};
 use project_storage::{
     ARCHIVE_SUFFIX, AppSettings, Bundle, ClickSound as SavedClickSound, MAX_MIDI_LATENCY_MS,
@@ -543,8 +546,16 @@ impl Services for AppServices {
         export_settings::from_saved(self.settings.export)
     }
 
-    fn mp3_available(&mut self) -> bool {
-        self.lame.is_some()
+    fn export_offer(&mut self) -> ExportOffer {
+        let codecs = SystemCodecs::new();
+        ExportOffer {
+            flac: codecs.can_encode(CodecFormat::Flac),
+            aac_kbps: codecs
+                .aac_encoding()
+                .map_or_else(Vec::new, |aac| aac.bitrates_kbps.to_vec()),
+            mp3: self.lame.is_some(),
+            note: codecs.unavailable(),
+        }
     }
 
     fn pick_export_path(&mut self, settings: &ExportSettings) -> Option<PathBuf> {

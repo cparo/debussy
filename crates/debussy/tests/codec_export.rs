@@ -1,4 +1,4 @@
-//! Compressed exports through the real encoders, decoded back through AudioToolbox: AAC at
+//! Compressed exports through the real encoders, decoded back through the system's codecs: AAC at
 //! every bit rate the Export dialog offers (ADR-0130), and MP3 through the host's `lame`
 //! (ADR-0129), skipped with a note when no LAME is installed.
 
@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use audio_buffers::Layout;
 use audio_engine::{ChannelClip, ClipAudio, RenderFeed, TrackFeed, TrackFeeds, TrackRenderer};
-use debussy_ui::AAC_BITRATES;
 use import_export::{ExportChannels, ExportFormat, Lame, Mp3Bitrate, OfflineRender, export};
 use platform_interfaces::{CodecFormat, Codecs};
 use signal_graph::{Config, Graph};
@@ -140,12 +139,12 @@ fn check_sine(
 }
 
 #[test]
-#[cfg_attr(target_os = "windows", ignore = "Windows has no codecs yet (#241)")]
 fn test_aac_export_at_every_offered_bit_rate_decodes_to_the_sine() -> Result<(), Box<dyn Error>> {
     let dir = std::env::temp_dir().join(format!("aac-export-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let codecs = SystemCodecs::new();
-    for kbps in AAC_BITRATES {
+    let encoding = codecs.aac_encoding().ok_or("no AAC encoder")?;
+    for &kbps in encoding.bitrates_kbps {
         for (channels, count) in [(ExportChannels::Stereo, 2), (ExportChannels::Mono, 1)] {
             let path = dir.join(format!("sine-{kbps}-{count}.m4a"));
             let format = ExportFormat::Aac { bitrate_kbps: kbps };
@@ -154,6 +153,42 @@ fn test_aac_export_at_every_offered_bit_rate_decodes_to_the_sine() -> Result<(),
         }
     }
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn test_aac_export_converts_rates_the_encoder_does_not_take() -> Result<(), Box<dyn Error>> {
+    let codecs = SystemCodecs::new();
+    let Some(encoding) = codecs.aac_encoding().filter(|e| e.sample_rates.is_some()) else {
+        // macOS gives its encoder every rate.
+        return Ok(());
+    };
+    let dir = std::env::temp_dir().join(format!("aac-rates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    for (rate, encoded) in [(44_100, 44_100), (88_200, 44_100), (96_000, 48_000)] {
+        let path = dir.join(format!("sine-{rate}.m4a"));
+        let format = ExportFormat::Aac {
+            bitrate_kbps: encoding.default_kbps,
+        };
+        export_sine(format, ExportChannels::Stereo, None, rate, &path)?;
+        check_sine(&codecs, &path, CodecFormat::Aac, encoded, 2)?;
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Windows N editions have no Media Foundation, and no program starts that is linked to a library
+/// that is missing. The name is in the program's import table if it is, and nowhere else, as
+/// `windows_platform` spells it in UTF-16.
+#[cfg(target_os = "windows")]
+#[test]
+fn test_the_program_starts_without_media_foundation() -> Result<(), Box<dyn Error>> {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_debussy"))?.to_ascii_lowercase();
+    let has = |name: &[u8]| program.windows(name.len()).any(|w| w == name);
+    assert!(has(b"kernel32.dll"), "not a Windows program");
+    for name in [&b"mfplat.dll"[..], b"mfreadwrite.dll", b"mf.dll"] {
+        assert!(!has(name), "{}", String::from_utf8_lossy(name));
+    }
     Ok(())
 }
 

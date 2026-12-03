@@ -11,7 +11,7 @@ use midi::{LiveInput, OutProducer};
 use project_model::{Session, Source, State, TrackId};
 use signal_graph::NodeId;
 
-use crate::export_dialog::ExportSettings;
+use crate::export_dialog::{ExportOffer, ExportSettings};
 
 /// A file the user imported, stored and ready to become a track.
 #[derive(Debug, Clone, PartialEq)]
@@ -305,8 +305,8 @@ pub trait Services {
     /// them (ADR-0130).
     fn export_settings(&mut self) -> ExportSettings;
 
-    /// Whether MP3 export is offered: the host has LAME (ADR-0129).
-    fn mp3_available(&mut self) -> bool;
+    /// The formats that can be exported, besides WAV.
+    fn export_offer(&mut self) -> ExportOffer;
 
     /// Asks the user where to export with `settings`, through a save dialog for that format
     /// only; `None` if the user cancelled.
