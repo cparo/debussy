@@ -1,7 +1,7 @@
 # ADR-0211 — One thread sends Windows MIDI when it is due, and closing sends what waits before the silence
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #243
 - **Architecture:** [Windows MIDI devices](../architecture/platform.md#windows-midi-devices)

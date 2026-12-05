@@ -1,7 +1,7 @@
 # ADR-0224 — The Windows zip holds one folder and is run in CI, and unfinished notes stop a release
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #245
 - **Architecture:** [Releases](../architecture/platform.md#releases)

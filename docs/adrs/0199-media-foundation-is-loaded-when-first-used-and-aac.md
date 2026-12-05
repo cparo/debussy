@@ -1,7 +1,7 @@
 # ADR-0199 — Media Foundation is loaded when first used, and AAC files say how long their delay is
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #241
 - **Architecture:** [Compressed audio codecs](../architecture/platform.md#compressed-audio-codecs)

@@ -1,7 +1,7 @@
 # ADR-0218 — File dialogs on Windows belong to the window
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #244
 - **Architecture:** [Choosing a project](../architecture/startup.md#choosing-a-project)

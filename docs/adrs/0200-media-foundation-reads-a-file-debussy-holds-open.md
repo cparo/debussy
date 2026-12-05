@@ -1,7 +1,7 @@
 # ADR-0200 — Media Foundation reads a file Debussy holds open, and only libraries in the system folder may decode it
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #241
 - **Architecture:** [Compressed audio codecs](../architecture/platform.md#compressed-audio-codecs)

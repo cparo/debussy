@@ -1,7 +1,7 @@
 # ADR-0204 — A Windows stream that was not chosen stops when the default output changes, and cpal's panics are contained
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #239
 - **Architecture:** [Windows audio output](../architecture/platform.md#windows-audio-output)
