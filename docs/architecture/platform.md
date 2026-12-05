@@ -42,8 +42,8 @@ entry, marks as not audio ([ADR-0199](../adrs/0199-media-foundation-is-loaded-wh
 
 ## Folders
 
-The paths of the app's folders and files (the projects folder, the settings file, and the folders
-searched for `lame`), and the free space of a volume, come from the `folders` module of the system's
+The paths of the app's folders and files (the home folder, the projects folder, the settings file,
+and the folders searched for `lame`), and the free space of a volume, come from the `folders` module of the system's
 platform crate; no other crate names a system's folder. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-lists-them.md))
 
 On Windows, projects go in `Debussy` in the user's Music known folder, the settings file is

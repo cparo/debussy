@@ -19,6 +19,11 @@ pub fn lame_candidates() -> Vec<PathBuf> {
     Vec::new()
 }
 
+/// The signed-in user's own folder, such as `C:\Users\Ann`; `None` if Windows does not say.
+pub fn home_dir() -> Option<PathBuf> {
+    known_folder(UserDataPaths::Profile)
+}
+
 /// The folder new projects go in and Open lists: `Debussy` in the user's Music folder, wherever
 /// they have moved it to; `None` if Windows does not say where that is.
 pub fn projects_dir() -> Option<PathBuf> {
@@ -76,6 +81,13 @@ mod tests {
                 .is_some_and(|d| d.ends_with("Debussy") && d.parent().is_some_and(Path::is_dir)),
             "{dir:?}"
         );
+    }
+
+    #[test]
+    fn test_home_dir_is_the_user_profile() {
+        let profile = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        assert!(profile.is_some());
+        assert_eq!(home_dir(), profile);
     }
 
     #[test]

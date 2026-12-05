@@ -37,7 +37,9 @@ mod validate;
 pub use archive::{
     ARCHIVE_SPACE_MARGIN, ARCHIVE_SUFFIX, MAX_ARCHIVE_ENTRIES, unpack_archive, write_archive,
 };
-pub use bundle::{Bundle, MAX_FILE_BYTES, MAX_VERSIONS};
+pub use bundle::{
+    BUNDLE_EXTENSION, Bundle, MAX_FILE_BYTES, MAX_VERSIONS, enclosing_bundle, refuse_inside_bundle,
+};
 pub use error::Error;
 pub use files::delete_bundle;
 pub use format::FORMAT_VERSION;

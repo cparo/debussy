@@ -14,13 +14,15 @@
 //! - `midi_devices`: [`MacMidi`], CoreMIDI endpoints, hot-plug, input validation and output
 //!   (ADR-0146).
 //! - [`documents`]: paths of projects the Finder asks the app to open (ADR-0132).
-//! - [`folders`]: the projects folder and the settings file's path.
+//! - [`console`]: where printed messages go.
+//! - [`folders`]: the home and projects folders and the settings file's path.
 //! - `sys`: the `unsafe` AudioToolbox, Apple Event and CoreMIDI wrappers.
 
 #![cfg(target_os = "macos")]
 #![deny(unsafe_code)]
 
 mod codecs;
+pub mod console;
 mod devices;
 pub mod documents;
 pub mod folders;

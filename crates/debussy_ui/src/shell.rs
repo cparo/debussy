@@ -1,7 +1,7 @@
 //! The running window's state: the open project's [`App`], if any, and switching projects
 //! through the [`Launcher`] (`docs/architecture/startup.md` "Application startup").
 
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::Duration;
 
 use iced::widget::{
@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Subscription, Task};
 
 use crate::app::{App, Message};
-use crate::launcher::{Launcher, ProjectEntry};
+use crate::launcher::{Browse, Launcher, ProjectEntry};
 use crate::mixer_strip::{self, MixerFocus};
 use crate::node_dialog::DialogMessage;
 use crate::open_requests::Inbox;
@@ -53,7 +53,8 @@ pub(crate) struct Shell {
     scale: f32,
     /// The chrome's tone, carried to each project.
     tone: Tone,
-    /// The open project's path, if known.
+    /// The open project's path, if known, which is only compared: on Windows it may be in a form
+    /// not fit to show (`\\?\`).
     path: Option<PathBuf>,
     /// Projects asked for from outside the window.
     inbox: Inbox,
@@ -138,7 +139,7 @@ impl Shell {
                 | Message::OpenProject
                 | Message::OpenListed(_)
                 | Message::OpenDocument(_)
-                | Message::BrowseProjects
+                | Message::BrowseProjects(_)
         );
         let panel = matches!(
             message,
@@ -204,8 +205,8 @@ impl Shell {
                 }
             }
             Message::OpenListed(path) | Message::OpenDocument(path) => self.switch(path, None),
-            Message::BrowseProjects => {
-                let path = self.launcher.as_mut().and_then(|l| l.pick_open());
+            &Message::BrowseProjects(browse) => {
+                let path = self.launcher.as_mut().and_then(|l| l.pick_open(browse));
                 if let Some(path) = path {
                     self.switch(&path, None);
                 }
@@ -295,14 +296,14 @@ impl Shell {
         .into()
     }
 
-    /// The Open browser: the projects folder's `entries` with Browse…, beneath the start
-    /// screen's panel or as a modal with Cancel.
+    /// The Open browser: the projects folder's `entries` with [`browse_buttons`], beneath the
+    /// start screen's panel or as a modal with Cancel.
     fn browser<'a>(&'a self, entries: &'a [ProjectEntry], modal: bool) -> Element<'a, Message> {
-        let folder = self
-            .launcher
-            .as_ref()
+        let launcher = self.launcher.as_ref();
+        let home = launcher.and_then(|l| l.home_dir());
+        let folder = launcher
             .and_then(|l| l.projects_dir())
-            .map(|dir| abbreviate(&dir, std::env::var_os("HOME").as_deref().map(Path::new)));
+            .map(|dir| abbreviate(&dir, home.as_deref()));
         let list: Element<'a, Message> = if entries.is_empty() {
             let place = folder.as_deref().unwrap_or("the projects folder");
             text(format!("No projects in {place} yet"))
@@ -332,12 +333,21 @@ impl Shell {
                 .width(Length::Fill)
                 .into()
         };
-        let mut buttons = row![
-            text(folder.unwrap_or_default()).size(view::TOOL_TEXT),
-            Space::new().width(Length::Fill),
+        let folders = launcher.is_some_and(|l| l.projects_are_folders());
+        let folder = text(folder.unwrap_or_default()).size(view::TOOL_TEXT);
+        let mut body = column![
+            text(if modal { "Open project" } else { "Projects" }).size(18),
+            list
         ]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        .spacing(16);
+        let mut buttons = row![].spacing(6).align_y(Alignment::Center);
+        // Beside two buttons there is no room for the folder.
+        if folders {
+            body = body.push(folder);
+        } else {
+            buttons = buttons.push(folder);
+        }
+        buttons = buttons.push(Space::new().width(Length::Fill));
         if modal {
             buttons = buttons.push(tool(
                 Face::Label("Cancel"),
@@ -345,14 +355,11 @@ impl Shell {
                 false,
             ));
         }
-        buttons = buttons.push(tool(
-            Face::Label("Browse…"),
-            Some(Message::BrowseProjects),
-            false,
-        ));
-        let title = if modal { "Open project" } else { "Projects" };
-        let body = column![text(title).size(18), list, buttons].spacing(16);
-        container(body)
+        for &(label, browse) in browse_buttons(folders) {
+            let message = Message::BrowseProjects(browse);
+            buttons = buttons.push(tool(Face::Label(label), Some(message), false));
+        }
+        container(body.push(buttons))
             .padding(16)
             .width(Length::Fixed(PANEL_WIDTH))
             .style(theme::popup)
@@ -441,11 +448,24 @@ impl Shell {
     }
 }
 
+/// The Open browser's buttons for projects anywhere, and what each picks: one for each kind of
+/// dialog that is needed where projects are plain `folders`.
+fn browse_buttons(folders: bool) -> &'static [(&'static str, Browse)] {
+    if folders {
+        &[
+            ("Open folder…", Browse::Folder),
+            ("Open archive…", Browse::Archive),
+        ]
+    } else {
+        &[("Browse…", Browse::Project)]
+    }
+}
+
 /// `path` with the home folder `home`, if it starts with it, written as `~`.
 fn abbreviate(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~/{}", rest.display()),
+        Some(rest) => format!("~{MAIN_SEPARATOR}{}", rest.display()),
         None => path.display().to_string(),
     }
 }
@@ -484,7 +504,7 @@ mod tests {
     use project_model::{Session, State, TrackId};
     use signal_graph::{Config, NodeId};
 
-    use crate::launcher::Start;
+    use crate::launcher::{OnWindow, Start};
     use crate::services::{ClickPreferences, DeviceChoice, ImportedTrack, Services, TakeStatus};
     use crate::waveform::Spectrum;
 
@@ -668,6 +688,8 @@ mod tests {
         pick: Option<PathBuf>,
         /// Whether preparing fails.
         fails: bool,
+        /// Whether the system shows projects as plain folders.
+        folders: bool,
         /// The projects folder's projects.
         listed: Vec<ProjectEntry>,
         dialogs: Vec<&'static str>,
@@ -682,10 +704,20 @@ mod tests {
             calls.dialogs.push("new");
             calls.pick.clone()
         }
-        fn pick_open(&mut self) -> Option<PathBuf> {
+        fn pick_open(&mut self, browse: Browse) -> Option<PathBuf> {
             let mut calls = self.0.borrow_mut();
-            calls.dialogs.push("open");
+            calls.dialogs.push(match browse {
+                Browse::Project => "open",
+                Browse::Folder => "open folder",
+                Browse::Archive => "open archive",
+            });
             calls.pick.clone()
+        }
+        fn projects_are_folders(&self) -> bool {
+            self.0.borrow().folders
+        }
+        fn on_window(&mut self) -> Option<OnWindow> {
+            None
         }
         fn projects(&mut self) -> Vec<ProjectEntry> {
             let mut calls = self.0.borrow_mut();
@@ -694,6 +726,9 @@ mod tests {
         }
         fn projects_dir(&self) -> Option<PathBuf> {
             Some(PathBuf::from("/Users/a/Music/Debussy"))
+        }
+        fn home_dir(&self) -> Option<PathBuf> {
+            Some(PathBuf::from("/Users/a"))
         }
         fn prepare(&mut self, path: &Path, create: Option<u32>) -> Result<Start, String> {
             let mut calls = self.0.borrow_mut();
@@ -752,7 +787,7 @@ mod tests {
         let _ = shell.update(Message::ClearRange);
         assert!(!shell.asking, "Escape closes the panel");
         let _ = shell.update(Message::CreateProject);
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         assert_eq!(calls.borrow().dialogs, vec!["new", "open"]);
         assert!(calls.borrow().prepared.is_empty());
         assert_eq!(shell.app.as_ref().map(App::sample_rate), Some(48_000));
@@ -766,7 +801,7 @@ mod tests {
             ..picking("Missing.debussy")
         };
         let (mut shell, _) = shell(Some(app(48_000)?), calls);
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         let app = shell.app.as_ref().ok_or("the app was dropped")?;
         assert_eq!(app.sample_rate(), 48_000);
         assert_eq!(app.status(), Some("no such project"));
@@ -790,7 +825,7 @@ mod tests {
         let (mut shell, calls) = shell(Some(app(48_000)?), picking("Song.debussy"));
         let _ = shell.update(Message::ToggleTone);
         let _ = shell.update(Message::Rescaled(2.0));
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         assert_eq!(
             calls.borrow().prepared,
             vec![(PathBuf::from("Song.debussy"), None)]
@@ -807,7 +842,7 @@ mod tests {
         let (mut shell, calls) = shell(Some(app(48_000)?), picking("Song.debussy"));
         let _ = shell.update(Message::Play);
         let _ = shell.update(Message::OpenProject);
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         assert!(calls.borrow().dialogs.is_empty());
         assert!(shell.browsing.is_none(), "the browser stays closed");
         assert!(shell.app.as_ref().and_then(App::status).is_some());
@@ -933,7 +968,7 @@ mod tests {
         let _ = shell.update(Message::OpenListed(path.clone()));
         assert!(shell.browsing.is_none(), "the browser closes");
         let _ = shell.update(Message::OpenProject);
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         assert!(shell.browsing.is_none(), "the browser closes");
         assert_eq!(
             calls.borrow().prepared,
@@ -944,10 +979,30 @@ mod tests {
     }
 
     #[test]
+    fn test_browse_buttons_have_a_dialog_each_where_projects_are_folders() {
+        assert_eq!(browse_buttons(false), [("Browse…", Browse::Project)]);
+        let calls = Calls {
+            folders: true,
+            ..picking("Song.debussy")
+        };
+        let (mut shell, calls) = shell(None, calls);
+        for &(_, browse) in browse_buttons(true) {
+            let _ = shell.update(Message::BrowseProjects(browse));
+            shell.app = None;
+            shell.path = None;
+        }
+        assert_eq!(calls.borrow().dialogs[1..], ["open folder", "open archive"]);
+        assert_eq!(calls.borrow().prepared.len(), 2);
+        // Drawn with both, on the start screen and as a modal.
+        let _ = shell.view();
+        let _ = shell.browser(&[], true);
+    }
+
+    #[test]
     fn test_update_cancelled_browse_changes_nothing() -> Result<(), Box<dyn Error>> {
         let (mut shell, calls) = shell(Some(app(48_000)?), listing());
         let _ = shell.update(Message::OpenProject);
-        let _ = shell.update(Message::BrowseProjects);
+        let _ = shell.update(Message::BrowseProjects(Browse::Project));
         assert_eq!(calls.borrow().dialogs, vec!["list", "open"]);
         assert!(calls.borrow().prepared.is_empty());
         assert!(shell.browsing.is_some(), "the browser stays open");
@@ -991,14 +1046,17 @@ mod tests {
     #[test]
     fn test_abbreviate_writes_home_as_tilde() {
         let home = Path::new("/Users/a");
-        let dir = Path::new("/Users/a/Music/Debussy");
-        assert_eq!(abbreviate(dir, Some(home)), "~/Music/Debussy");
+        let dir = &home.join("Music").join("Debussy");
+        let short = if cfg!(windows) {
+            r"~\Music\Debussy"
+        } else {
+            "~/Music/Debussy"
+        };
+        assert_eq!(abbreviate(dir, Some(home)), short);
         assert_eq!(abbreviate(home, Some(home)), "~");
-        assert_eq!(
-            abbreviate(dir, Some(Path::new("/Users/b"))),
-            "/Users/a/Music/Debussy"
-        );
-        assert_eq!(abbreviate(dir, None), "/Users/a/Music/Debussy");
+        let full = dir.display().to_string();
+        assert_eq!(abbreviate(dir, Some(Path::new("/Users/b"))), full);
+        assert_eq!(abbreviate(dir, None), full);
     }
 
     #[test]

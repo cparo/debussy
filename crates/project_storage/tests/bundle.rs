@@ -14,7 +14,9 @@ use project_model::{
     AudioFile, Clip, Control, Destination, Endpoint, InstrumentCurve, NodeKind, Note, Position,
     Range, Sequence, Session, Source, State, WireHandle, WirePoint, WireShape,
 };
-use project_storage::{Bundle, Error as StorageError, FORMAT_VERSION, MAX_FILE_BYTES};
+use project_storage::{
+    Bundle, Error as StorageError, FORMAT_VERSION, MAX_FILE_BYTES, enclosing_bundle, write_archive,
+};
 
 /// A fresh, empty directory for one test.
 fn scratch(name: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -582,6 +584,78 @@ fn test_create_refuses_bad_rate_and_existing_path() -> Result<(), Box<dyn Error>
     for dir in ["audio", "versions", "cache"] {
         assert!(path.join(dir).is_dir());
     }
+    Ok(())
+}
+
+#[test]
+fn test_create_and_write_archive_refuse_a_place_inside_a_bundle() -> Result<(), Box<dyn Error>> {
+    let path = scratch("inside")?;
+    drop(Bundle::create(&path, 48_000)?);
+    // A project folder someone renamed is still a project.
+    let renamed = path.with_file_name("Renamed");
+    fs::rename(&path, &renamed)?;
+    drop(Bundle::create(&path, 48_000)?);
+    for bundle in [&path, &renamed] {
+        for inside in ["New.debussy", "audio/New.debussy", "a/b/New.debussy"] {
+            let inside = bundle.join(inside);
+            assert_eq!(enclosing_bundle(&inside), Some(bundle.canonicalize()?));
+            let made = Bundle::create(&inside, 48_000);
+            assert!(matches!(made, Err(StorageError::Inside { .. })), "{made:?}");
+            assert!(!inside.exists());
+            let written = write_archive(&path, &inside);
+            assert!(
+                matches!(written, Err(StorageError::Inside { .. })),
+                "{written:?}"
+            );
+        }
+        assert!(!bundle.join("a").exists());
+        // Beside it, and in a folder that does not exist yet, is fine.
+        assert_eq!(enclosing_bundle(bundle), None);
+    }
+    let beside = path.with_file_name("new folder").join("New.debussy");
+    drop(Bundle::create(&beside, 48_000)?);
+    Ok(())
+}
+
+/// The names and contents of the files in `dir`.
+fn files_in(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.file_name().ok_or("no name")?.to_string_lossy();
+        files.insert(name.into_owned(), fs::read(&path)?);
+    }
+    Ok(files)
+}
+
+#[test]
+fn test_open_leaves_a_folder_that_is_no_project_as_it_is() -> Result<(), Box<dyn Error>> {
+    // A folder picker can choose any folder, and `.tmp` files are common in some.
+    let dir = scratch("no-project")?.with_file_name("Downloads");
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("invoice.tmp"), b"someone's")?;
+    let before = files_in(&dir)?;
+    let opened = Bundle::open(&dir);
+    assert!(
+        matches!(opened, Err(StorageError::NotAProject(_))),
+        "{opened:?}"
+    );
+    assert_eq!(files_in(&dir)?, before);
+    let file = Bundle::open(&dir.join("invoice.tmp"));
+    assert!(
+        matches!(file, Err(StorageError::NotAProject(_))),
+        "{file:?}"
+    );
+    let missing = Bundle::open(&dir.join("missing"));
+    assert!(
+        matches!(missing, Err(StorageError::Io { .. })),
+        "{missing:?}"
+    );
+
+    // Other programs have a `project.json` too.
+    fs::write(dir.join("project.json"), br#"{"name":"website"}"#)?;
+    assert!(Bundle::open(&dir).is_err());
+    assert!(dir.join("invoice.tmp").exists());
     Ok(())
 }
 

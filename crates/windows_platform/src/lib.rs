@@ -4,16 +4,17 @@
 //! `windows` crate or `cpal`.
 //!
 //! `unsafe` code is allowed only in a `sys` module, and only for the APIs ADR-0191 lists. Now
-//! that is Media Foundation, device properties, thread priority, the performance counter and
-//! waitable timers; the Windows Runtime classes used here are safe to call.
+//! that is Media Foundation, device properties, thread priority, the performance counter,
+//! waitable timers and the console; the Windows Runtime classes used here are safe to call.
 //!
 //! # Modules
 //!
 //! - `clock`: the host clock, which audio and MIDI share.
 //! - `codecs`: [`WindowsCodecs`], MP3, AAC and FLAC through Media Foundation.
+//! - [`console`]: the console Debussy was started from.
 //! - `devices`: [`WindowsDevices`], the audio devices through `cpal` and WASAPI.
 //! - [`documents`]: projects the system asks the app to open, of which Windows sends none.
-//! - [`folders`]: the projects folder, the settings file's path and a volume's free space.
+//! - [`folders`]: the home and projects folders, the settings file's path and a volume's free space.
 //! - `midi_devices`: [`WindowsMidi`], the MIDI devices through the Windows Runtime.
 //! - `sys`: the crate's only `unsafe` code.
 
@@ -22,6 +23,7 @@
 
 mod clock;
 mod codecs;
+pub mod console;
 mod devices;
 pub mod documents;
 pub mod folders;

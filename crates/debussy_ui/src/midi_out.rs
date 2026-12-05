@@ -103,7 +103,7 @@ impl App {
         }
     }
 
-    /// Says why a MIDI endpoint could not be connected to, if one could not. Called with every
+    /// Says why a MIDI endpoint could not be connected to, or the endpoints listed, if so. Called with every
     /// update, so each display frame while a MIDI track is armed.
     pub(crate) fn report_midi_refusal(&mut self) {
         if let Some(why) = self.services.midi_refusal() {

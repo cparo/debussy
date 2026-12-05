@@ -94,6 +94,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args> {
     })
 }
 
+/// Whether a program given `args` is there to show its window, so that an error can wait for the
+/// user to close a message. A run that exports, or has options that are wrong, may be a script's,
+/// and would wait for ever.
+pub fn opens_window(args: &[String]) -> bool {
+    match parse(args.iter().cloned()) {
+        Ok(args) => args.export.is_none(),
+        Err(_) => !args.iter().any(|arg| arg.starts_with('-')),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +161,23 @@ mod tests {
             &["a", "--bitrate", "320"],
         ] {
             assert!(parse(strings(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn test_opens_window_is_false_for_what_a_script_may_run() {
+        for (args, opens) in [
+            (&[][..], true),
+            (&["Song.debussy"], true),
+            (&["Song.debussy", "--import", "a.wav"], true),
+            // Two projects dropped on the program in the file manager.
+            (&["Song.debussy", "Other.debussy"], true),
+            (&["Song.debussy", "--export", "mix.wav"], false),
+            (&["Song.debussy", "--exprot", "mix.wav"], false),
+            (&["--export", "mix.wav"], false),
+            (&["-h"], false),
+        ] {
+            assert_eq!(opens_window(&strings(args)), opens, "{args:?}");
         }
     }
 

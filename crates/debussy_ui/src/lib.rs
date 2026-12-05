@@ -102,6 +102,7 @@ mod wire_edit;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use iced::Task;
 use shell::Shell;
 
 pub use alert::Alert;
@@ -110,7 +111,7 @@ pub use curve_lane::Grab;
 pub use effect_display::{DisplayContext, Pixels};
 pub use export_dialog::{ExportDepth, ExportKind, ExportOffer, ExportSettings, MP3_BITRATES};
 pub use joins::{Join, SNAP_REACH};
-pub use launcher::{Launcher, ProjectEntry, Start};
+pub use launcher::{Browse, Launcher, OnWindow, ProjectEntry, Start};
 pub use menu::Menu;
 pub use midi_edit::QuantizeSettings;
 pub use mixer_strip::MixerFocus;
@@ -142,10 +143,11 @@ pub use wire_edit::Grip;
 ///
 /// Whatever stops `iced` from opening the window.
 pub fn run(
-    launcher: Box<dyn Launcher>,
+    mut launcher: Box<dyn Launcher>,
     app: Option<(App, PathBuf)>,
     requests: OpenRequests,
 ) -> iced::Result {
+    let on_window = Mutex::new(launcher.on_window());
     // iced may ask for the initial state more than once; only the first gets the app and the
     // launcher.
     let initial = Mutex::new(Some((launcher, app)));
@@ -160,9 +162,12 @@ pub fn run(
             let (app, path) = app.map_or((None, None), |(a, p)| (Some(a), Some(p)));
             (
                 Shell::new(launcher, app, path, inbox.clone()),
-                iced::window::latest()
-                    .and_then(iced::window::scale_factor)
-                    .map(Message::Rescaled),
+                Task::batch([
+                    iced::window::latest()
+                        .and_then(iced::window::scale_factor)
+                        .map(Message::Rescaled),
+                    tell_of_window(on_window.lock().ok().and_then(|mut f| f.take())),
+                ]),
             )
         },
         Shell::update,
@@ -172,4 +177,16 @@ pub fn run(
     .theme(Shell::theme)
     .subscription(Shell::subscription)
     .run()
+}
+
+/// Calls `on_window`, if given, with the window just opened.
+fn tell_of_window(on_window: Option<OnWindow>) -> Task<Message> {
+    let Some(on_window) = on_window else {
+        return Task::none();
+    };
+    let mut on_window = Some(on_window);
+    iced::window::latest().then(move |id| match (id, on_window.take()) {
+        (Some(id), Some(on_window)) => iced::window::run(id, on_window).discard(),
+        _ => Task::none(),
+    })
 }

@@ -237,4 +237,9 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0211](0211-one-thread-sends-windows-midi-when-it-is-due-and.md) | One thread sends Windows MIDI when it is due, and closing sends what waits before the silence | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
 | [ADR-0212](0212-windows-midi-input-times-come-from-a-fixed-origin.md) | Windows MIDI input times come from a fixed origin and are kept near their arrival | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
 | [ADR-0213](0213-windows-midi-ports-are-opened-in-the-background.md) | Windows MIDI ports are opened in the background and shared | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
+| [ADR-0214](0214-windows-opens-a-project-with-open-folder-or-open.md) | Windows opens a project with Open folder or Open archive | Accepted | [Choosing a project](../architecture/startup.md#choosing-a-project) |
+| [ADR-0215](0215-a-windows-release-build-has-no-console-and.md) | A Windows release build has no console and attaches to its parent's | Accepted | [Printed messages and startup errors](../architecture/startup.md#printed-messages-and-startup-errors) |
+| [ADR-0216](0216-a-folder-without-project-json-is-left-alone-and.md) | A folder without project.json is left alone and nothing is saved inside a project | Accepted | [Choosing a project](../architecture/startup.md#choosing-a-project) |
+| [ADR-0217](0217-debussy-leaves-the-console-for-its-window-and.md) | Debussy leaves the console for its window and shows startup errors only to a user | Accepted | [Printed messages and startup errors](../architecture/startup.md#printed-messages-and-startup-errors) |
+| [ADR-0218](0218-file-dialogs-on-windows-belong-to-the-window.md) | File dialogs on Windows belong to the window | Accepted | [Choosing a project](../architecture/startup.md#choosing-a-project) |
 
