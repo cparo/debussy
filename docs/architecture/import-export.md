@@ -5,9 +5,9 @@
 | Format | Import | Export | Implemented by |
 |---|---|---|---|
 | WAV (and RF64) | yes | yes | in-house |
-| FLAC | yes | yes | AudioToolbox |
-| AAC | yes | yes | AudioToolbox |
-| MP3 | yes | yes, if `lame` is installed | AudioToolbox (import); an external `lame` (export) |
+| FLAC | yes | yes | the system's codecs |
+| AAC | yes | yes | the system's codecs |
+| MP3 | yes | yes, if `lame` is installed | the system's codecs (import); an external `lame` (export) |
 
 ## WAV files
 
@@ -37,6 +37,14 @@ Export renders the requested range offline at the project rate and writes the st
 mono mix `(L + R) × 0.7071`. Integer depths, for WAV and for FLAC before it is encoded, are
 TPDF-dithered with a fixed seed per channel, so an export is reproducible. WAV is written in-house;
 FLAC and AAC go through the platform codecs, and MP3 through [`lame`](#mp3-export) ([ADR-0053](../adrs/0053-imports-are-named-after-their-file-and-exports-use.md)).
+
+The platform's codecs say which AAC bit rates to offer, the default, the sample rates their encoder
+takes, and whether it needs 16-bit samples; the command line uses that default. On macOS these are
+128, 192 and 256 kbit/s, 256 by default, at any rate AudioToolbox accepts. On Windows they are 96,
+128, 160 and 192 kbit/s, 192 by default, from 16-bit samples at 44.1 or 48 kHz: the mix is converted
+with the import-quality resampler (44.1 kHz from 88.2 kHz, 48 kHz from 96 kHz), its delay removed to
+the nearest sample, and then TPDF-dithered
+([ADR-0198](../adrs/0198-windows-codecs-go-through-media-foundation-in.md)).
 
 ## Export bit depth
 

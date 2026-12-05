@@ -118,6 +118,32 @@ fn test_aac_round_trip_keeps_the_signal() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[test]
+fn test_aac_made_on_windows_lines_up() -> Result<(), Box<dyn Error>> {
+    // 12,000 frames of a sweep up from 200 Hz by 10 kHz a second, encoded by `windows_platform`.
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/made-on-windows.m4a");
+    let mut decoder = MacCodecs::new().decode(&path)?;
+    let info = decoder.info();
+    assert_eq!((info.sample_rate, info.channels), (44_100, 1));
+    let mut out = Vec::new();
+    let mut buffer = vec![0.0; 777];
+    loop {
+        let n = decoder.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buffer[..n]);
+    }
+    assert_eq!(out.len(), 12_000);
+    // A frame out of place would differ by up to 0.2 where the sweep is fastest.
+    for (n, got) in out.iter().enumerate() {
+        let t = n as f32 / 44_100.0;
+        let want = 0.5 * (TAU * (200.0 * t + 5000.0 * t * t)).sin();
+        assert!((got - want).abs() < 0.05, "frame {n}: {got}, not {want}");
+    }
+    Ok(())
+}
+
 /// `frames` frames of MPEG-1 Layer III, 128 kbit/s, 44.1 kHz mono, holding digital silence: a
 /// valid header and all-zero side information and main data. Made here, so no third-party file.
 fn silent_mp3(frames: usize) -> Vec<u8> {

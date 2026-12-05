@@ -1,6 +1,6 @@
 [package]
 name = "windows_platform"
-description = "platform_interfaces for Windows: folders through the Windows Runtime; audio, codecs and MIDI are not available yet."
+description = "platform_interfaces for Windows: Media Foundation codecs, and folders through the Windows Runtime; audio and MIDI are not available yet."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -15,6 +15,11 @@ windows = { version = "0.62.2", features = [
     "Storage",
     "Storage_FileProperties",
     "Storage_Search",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Shell_PropertiesSystem",
 ] }
 
 [lints]

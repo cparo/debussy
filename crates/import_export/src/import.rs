@@ -5,11 +5,11 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read};
 use std::path::{Path, PathBuf};
 
-use dsp::{Quality, Resampler};
 use platform_interfaces::{CodecFormat, Codecs, Decoder};
 use project_model::{AudioFile, MAX_ZONE_SECONDS};
 use wav_files::{Channels, SampleFormat, Spec, WavReader, WavWriter};
 
+use crate::convert::Converter;
 use crate::error::Error;
 use crate::naming::{stem, unique_names};
 
@@ -116,63 +116,37 @@ fn is_wav(path: &Path) -> bool {
         .is_ok_and(|()| (&head[..4] == b"RIFF" || &head[..4] == b"RF64") && &head[8..12] == b"WAVE")
 }
 
-/// One channel's conversion to the project rate and its stored file.
+/// One channel's conversion to the project rate, if its file is at another, and its stored file.
 struct Channel {
-    resampler: Option<Resampler>,
-    /// Output frames still to drop to undo the converter's delay.
-    skip: usize,
-    converted: Vec<f32>,
+    converter: Option<Converter>,
     writer: WavWriter<BufWriter<File>>,
+    path: PathBuf,
     written: u64,
 }
 
 impl Channel {
-    /// Converts `input` and writes up to `limit` frames in total.
-    fn push(&mut self, input: &[f32], limit: u64, path: &Path) -> Result<(), Error> {
+    /// Converts and stores `input`, or all that is left without it.
+    fn store(&mut self, input: Option<&[f32]>) -> Result<(), Error> {
         let Channel {
-            resampler,
-            skip,
-            converted,
+            converter,
             writer,
+            path,
             written,
         } = self;
-        let Some(resampler) = resampler else {
-            return write(writer, written, input, limit, path);
-        };
-        let mut consumed = 0;
-        while consumed < input.len() {
-            let (used, produced) = resampler.process(&input[consumed..], converted);
-            consumed += used;
-            let dropped = (*skip).min(produced);
-            *skip -= dropped;
-            write(writer, written, &converted[dropped..produced], limit, path)?;
-            if used == 0 && produced == 0 {
-                break;
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Writes up to `limit - written` of `samples` to a stored file.
-fn write(
-    writer: &mut WavWriter<BufWriter<File>>,
-    written: &mut u64,
-    samples: &[f32],
-    limit: u64,
-    path: &Path,
-) -> Result<(), Error> {
-    let n = (samples.len() as u64).min(limit.saturating_sub(*written)) as usize;
-    if n > 0 {
-        writer
-            .write(&[&samples[..n]])
-            .map_err(|source| Error::Wav {
-                path: path.to_owned(),
+        let mut write = |samples: &[f32]| {
+            *written += samples.len() as u64;
+            writer.write(&[samples]).map_err(|source| Error::Wav {
+                path: path.clone(),
                 source,
-            })?;
-        *written += n as u64;
+            })
+        };
+        match (converter, input) {
+            (Some(converter), Some(input)) => converter.push(input, &mut write),
+            (Some(converter), None) => converter.finish(&mut write),
+            (None, Some(input)) => write(input),
+            (None, None) => Ok(()),
+        }
     }
-    Ok(())
 }
 
 /// Imports `path` into `audio_dir` at `project_rate`: WAV and RF64 in-house, anything else
@@ -269,18 +243,11 @@ fn store(source: &mut dyn Source, paths: &[PathBuf], from: u32, to: u32) -> Resu
     };
     let mut channels = Vec::with_capacity(paths.len());
     for path in paths {
-        let resampler =
-            if from == to {
-                None
-            } else {
-                Some(
-                    Resampler::new(from, to, Quality::Import)
-                        .map_err(|source| Error::Resample { from, to, source })?,
-                )
-            };
-        let skip = resampler
-            .as_ref()
-            .map_or(0, |r| r.latency().round() as usize);
+        let converter = if from == to {
+            None
+        } else {
+            Some(Converter::new(from, to)?)
+        };
         let file = File::create(path).map_err(|source| Error::Io {
             path: path.clone(),
             source,
@@ -290,38 +257,30 @@ fn store(source: &mut dyn Source, paths: &[PathBuf], from: u32, to: u32) -> Resu
             source,
         })?;
         channels.push(Channel {
-            resampler,
-            skip,
-            converted: vec![0.0; CHUNK * (to as usize / from.max(1) as usize + 2)],
+            converter,
             writer,
+            path: path.clone(),
             written: 0,
         });
     }
 
     let mut planar = vec![vec![0.0f32; CHUNK]; paths.len()];
-    let mut input_frames: u64 = 0;
     loop {
         let n = source.read(&mut planar)?;
         if n == 0 {
             break;
         }
-        input_frames += n as u64;
-        for ((channel, samples), path) in channels.iter_mut().zip(&planar).zip(paths) {
-            channel.push(&samples[..n], u64::MAX, path)?;
+        for (channel, samples) in channels.iter_mut().zip(&planar) {
+            channel.store(Some(&samples[..n]))?;
         }
     }
-    // The stored length: the input's duration at the project rate, rounded up.
-    let frames = (u128::from(input_frames) * u128::from(to)).div_ceil(u128::from(from)) as u64;
-    // Flush each converter's delay with silence until the stored length is reached.
-    let silence = vec![0.0f32; CHUNK];
-    for (channel, path) in channels.iter_mut().zip(paths) {
-        while channel.written < frames {
-            channel.push(&silence, frames, path)?;
-        }
-    }
-    for (channel, path) in channels.into_iter().zip(paths) {
+    let mut frames = 0;
+    for mut channel in channels {
+        channel.store(None)?;
+        // Every channel has had the same frames.
+        frames = channel.written;
         channel.writer.finish().map_err(|source| Error::Wav {
-            path: path.clone(),
+            path: channel.path,
             source,
         })?;
     }

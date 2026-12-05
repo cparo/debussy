@@ -17,10 +17,12 @@
 //! - `lame`: [`Lame`], found by probing, and its [`LameEncoder`].
 //! - `naming`: names for imported and recorded files: [`safe_stem`], [`unique_names`] and
 //!   [`name_key`].
+//! - `convert`: a channel's conversion to another sample rate.
 //! - `error`: [`Error`].
 
 #![forbid(unsafe_code)]
 
+mod convert;
 mod error;
 mod export;
 mod import;

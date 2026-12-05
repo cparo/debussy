@@ -49,6 +49,36 @@ impl EncodeSettings {
     }
 }
 
+/// What the platform's AAC encoder takes, for mono and stereo alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AacEncoding {
+    /// The bit rates to offer, in kbit/s, lowest first; never empty.
+    pub bitrates_kbps: &'static [u32],
+    /// The one used unless another is asked for; one of `bitrates_kbps`.
+    pub default_kbps: u32,
+    /// The only sample rates it encodes, in hertz; `None` if it is to be given every rate, and
+    /// refuses those it cannot encode.
+    pub sample_rates: Option<&'static [u32]>,
+    /// Whether it rounds samples to 16 bits, so that they must be dithered to that first.
+    pub sixteen_bit: bool,
+}
+
+impl AacEncoding {
+    /// The rate to encode audio at `rate` hertz at: `rate` itself if it can be, else the highest
+    /// that divides it, else the highest.
+    pub fn sample_rate_for(&self, rate: u32) -> u32 {
+        let Some(rates) = self.sample_rates.filter(|r| !r.contains(&rate)) else {
+            return rate;
+        };
+        let divisor = rates.iter().filter(|&&r| r > 0 && rate.is_multiple_of(r));
+        divisor
+            .max()
+            .or(rates.iter().max())
+            .copied()
+            .unwrap_or(rate)
+    }
+}
+
 /// What a decoded source holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceInfo {
@@ -97,6 +127,12 @@ pub trait Codecs: Send + Sync {
     /// Whether this platform can encode `format`. MP3 is never encoded here (ADR-0024); MP3
     /// export runs a host-installed `lame` instead (ADR-0129).
     fn can_encode(&self, format: CodecFormat) -> bool;
+    /// What AAC can be encoded at; `None` if [`can_encode`](Codecs::can_encode) says it cannot.
+    fn aac_encoding(&self) -> Option<AacEncoding>;
+    /// Why this system has no codecs at all, in words for the user; `None` if it has them.
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
     /// Opens `path` for decoding, detecting its format.
     ///
     /// # Errors
@@ -115,4 +151,33 @@ pub trait Codecs: Send + Sync {
         sample_rate: u32,
         channels: u16,
     ) -> Result<Box<dyn Encoder>, Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sample_rate_for_keeps_or_divides_the_rate() {
+        let encoding = AacEncoding {
+            bitrates_kbps: &[96, 192],
+            default_kbps: 192,
+            sample_rates: Some(&[44_100, 48_000]),
+            sixteen_bit: true,
+        };
+        for (rate, encoded) in [
+            (44_100, 44_100),
+            (48_000, 48_000),
+            (88_200, 44_100),
+            (96_000, 48_000),
+            (32_000, 48_000),
+        ] {
+            assert_eq!(encoding.sample_rate_for(rate), encoded);
+        }
+        let any = AacEncoding {
+            sample_rates: None,
+            ..encoding
+        };
+        assert_eq!(any.sample_rate_for(96_000), 96_000);
+    }
 }

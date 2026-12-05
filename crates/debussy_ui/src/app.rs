@@ -1508,8 +1508,8 @@ impl App {
                 };
             }
             Message::Export => {
-                let mp3 = self.services.mp3_available();
-                self.export_dialog = Some(ExportDialog::new(self.export_settings, mp3));
+                let offer = self.services.export_offer();
+                self.export_dialog = Some(ExportDialog::new(self.export_settings, offer));
             }
             Message::ExportSettings(settings) => {
                 if let Some(dialog) = &mut self.export_dialog {

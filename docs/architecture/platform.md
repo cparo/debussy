@@ -8,13 +8,13 @@ and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-sup
 
 Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
 below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, audio
-devices, compressed codecs and MIDI devices report that they are not available.
+devices and MIDI devices report that they are not available.
 
 ## Compressed audio codecs
 
-On macOS, MP3 decoding, and AAC and FLAC encoding and decoding, must go through Apple's
-AudioToolbox framework, from inside `macos_platform`. On either system, no crate implementing these
-codecs may be added. MP3 is encoded by a host-installed `lame`, not AudioToolbox ([MP3 export](import-export.md#mp3-export))
+MP3 decoding, and AAC and FLAC encoding and decoding, must go through the system's own codecs, from
+inside its platform crate: Apple's AudioToolbox on macOS, and Media Foundation on Windows. No crate
+implementing these codecs may be added. MP3 is encoded by a host-installed `lame` ([MP3 export](import-export.md#mp3-export))
 ([ADR-0024](../adrs/0024-compressed-codecs-go-through-audiotoolbox-and-mp3.md), [ADR-0129](../adrs/0129-mp3-export-runs-a-host-installed-lame-as-a.md)).
 
 The macOS codecs call AudioToolbox's `ExtAudioFile` through the `objc2-audio-toolbox` bindings,
@@ -22,6 +22,24 @@ decoding in the application process and never on the real-time thread. A decoded
 whose format is not MP3, AAC or FLAC, or that reports more than 2 channels, a sample rate outside
 8–384 kHz or more than 24 hours, is refused, and a decode that runs past 24 hours stops with an
 error. Every AudioToolbox status is checked ([ADR-0051](../adrs/0051-audiotoolbox-codecs-use-objc2-bindings-unsafe.md)).
+
+The Windows codecs decode in the application process under the same rules and limits, checking every
+result. Before Media Foundation sees a file, `windows_platform` opens it, keeps others from writing
+to it, and identifies it from its own bytes as MP3, FLAC, or AAC in ADTS or in MPEG-4 with one audio
+track, no video and no data in other files; anything else is refused. Media Foundation is given that
+open file as a stream, never a path or URL, and is started without its network code. The file is closed
+when its decoder or encoder is dropped, whatever Media Foundation still holds. Only the parser
+for the identified format is used, from a library in the system folder, and only a decoder from
+`msauddecmft.dll`, `mp3dmod.dll` or `msflacdecoder.dll` there
+([ADR-0198](../adrs/0198-windows-codecs-go-through-media-foundation-in.md), [ADR-0200](../adrs/0200-media-foundation-reads-a-file-debussy-holds-open.md)).
+FLAC export is offered on Windows only while its encoder passes the round-trip tests
+([ADR-0201](../adrs/0201-flac-export-on-windows-is-offered-only-while.md)).
+
+No program may be linked to Media Foundation: `windows_platform::sys` loads it when a codec is first
+asked for. Where it is missing, as on Windows N editions, WAV still works, and the codecs say
+why they do not. AAC is written after 2112 frames of silence, and the file, branded `M4A `, has an
+`iTunSMPB` comment giving that delay, the padding and the length; decoding drops what that comment, or an edit list of one
+entry, marks as not audio ([ADR-0199](../adrs/0199-media-foundation-is-loaded-when-first-used-and-aac.md)).
 
 ## Folders
 

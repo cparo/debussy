@@ -108,7 +108,7 @@ pub use alert::Alert;
 pub use app::{App, Message, NewNode, Renaming};
 pub use curve_lane::Grab;
 pub use effect_display::{DisplayContext, Pixels};
-pub use export_dialog::{AAC_BITRATES, ExportDepth, ExportKind, ExportSettings, MP3_BITRATES};
+pub use export_dialog::{ExportDepth, ExportKind, ExportOffer, ExportSettings, MP3_BITRATES};
 pub use joins::{Join, SNAP_REACH};
 pub use launcher::{Launcher, ProjectEntry, Start};
 pub use menu::Menu;

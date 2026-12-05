@@ -14,7 +14,7 @@ use engine_bridge::{Samples, midi_tracks, render_graph, track_renderers};
 use import_export::{
     ExportChannels, ExportFormat, Lame, Mp3Bitrate, OfflineRender, WavDepth, export, import,
 };
-use platform_interfaces::FlacDepth;
+use platform_interfaces::{Codecs, FlacDepth};
 use project_model::{Clip, Session, Source, State};
 use project_storage::Bundle;
 use signal_graph::Config;
@@ -156,7 +156,8 @@ fn project_end(state: &State) -> u64 {
 }
 
 /// The format the command line's `--export` path names by its extension: `.wav` (24-bit),
-/// `.flac` (24-bit), `.m4a` (AAC, 256 kbit/s) or `.mp3` (at `mp3`, default 320 kbit/s).
+/// `.flac` (24-bit), `.m4a` (AAC, at the system's default
+/// bit rate) or `.mp3` (at `mp3`, default 320 kbit/s).
 ///
 /// # Errors
 ///
@@ -169,7 +170,12 @@ pub fn format_for_path(path: &Path, mp3: Option<Mp3Bitrate>) -> Result<ExportFor
     Ok(match extension.as_str() {
         "wav" => ExportFormat::Wav(WavDepth::Int24),
         "flac" => ExportFormat::Flac(FlacDepth::Int24),
-        "m4a" | "aac" => ExportFormat::Aac { bitrate_kbps: 256 },
+        "m4a" | "aac" => ExportFormat::Aac {
+            // Without an encoder, exporting says why.
+            bitrate_kbps: SystemCodecs::new()
+                .aac_encoding()
+                .map_or(0, |aac| aac.default_kbps),
+        },
         "mp3" => ExportFormat::Mp3 {
             bitrate: mp3.unwrap_or(Mp3Bitrate::Kbps320),
         },

@@ -16,10 +16,11 @@ use audio_engine::{
     Engine, NoteSink, Processor, Streams, TakeInfo, TakeSink, TrackFeeds, TransportState,
 };
 use debussy_ui::{
-    App, ClickPreferences, DeviceChoice, DialogFocus, DialogMessage, ExportKind, ExportSettings,
-    ImportedTrack, Menu, Message, MidiInputChoice, MidiOutRoute, MidiOutputChoice, MidiTakeFile,
-    MixerFocus, NewNode, PassMarker, Recovered, RecoveredMidi, RecoveredPass, Renaming,
-    SPECTRUM_BANDS, SampleImport, Selection, Services, Spectrum, TakeFiles, TakeStatus, Takes,
+    App, ClickPreferences, DeviceChoice, DialogFocus, DialogMessage, ExportKind, ExportOffer,
+    ExportSettings, ImportedTrack, Menu, Message, MidiInputChoice, MidiOutRoute, MidiOutputChoice,
+    MidiTakeFile, MixerFocus, NewNode, PassMarker, Recovered, RecoveredMidi, RecoveredPass,
+    Renaming, SPECTRUM_BANDS, SampleImport, Selection, Services, Spectrum, TakeFiles, TakeStatus,
+    Takes,
 };
 use engine_bridge::{Bridge, Samples};
 use midi::{LIVE_QUEUE_CAPACITY, LiveInput, OutProducer};
@@ -296,8 +297,13 @@ impl Services for Fake {
         }
     }
 
-    fn mp3_available(&mut self) -> bool {
-        self.calls.borrow().mp3
+    fn export_offer(&mut self) -> ExportOffer {
+        ExportOffer {
+            flac: true,
+            aac_kbps: vec![128, 192, 256],
+            mp3: self.calls.borrow().mp3,
+            note: None,
+        }
     }
 
     fn archive(&mut self, _session: &Session) -> Result<Option<String>, String> {

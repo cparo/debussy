@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::codec::{CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, SourceInfo};
+use crate::codec::{
+    AacEncoding, CodecFormat, Codecs, Decoder, EncodeSettings, Encoder, SourceInfo,
+};
 use crate::device::{
     AudioCallback, AudioDevices, AudioStream, Buffers, DeviceId, DeviceInfo, Latency, StreamConfig,
 };
@@ -277,15 +279,36 @@ pub struct FakeFile {
 
 /// Fake codecs: decode files registered with [`FakeCodecs::add_file`], and keep encoded files for
 /// [`FakeCodecs::file`]. Clones share the same files.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FakeCodecs {
     files: Arc<Mutex<HashMap<PathBuf, FakeFile>>>,
+    aac: AacEncoding,
+}
+
+impl Default for FakeCodecs {
+    fn default() -> Self {
+        Self {
+            files: Arc::default(),
+            aac: AacEncoding {
+                bitrates_kbps: &[128, 192, 256],
+                default_kbps: 256,
+                sample_rates: None,
+                sixteen_bit: false,
+            },
+        }
+    }
 }
 
 impl FakeCodecs {
-    /// No files.
+    /// No files, and an AAC encoder that takes any rate.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Takes AAC only as `aac` says.
+    pub fn with_aac(mut self, aac: AacEncoding) -> Self {
+        self.aac = aac;
+        self
     }
 
     /// Registers a file to decode at `path`.
@@ -310,6 +333,10 @@ impl Codecs for FakeCodecs {
 
     fn can_encode(&self, format: CodecFormat) -> bool {
         format != CodecFormat::Mp3
+    }
+
+    fn aac_encoding(&self) -> Option<AacEncoding> {
+        Some(self.aac)
     }
 
     fn decode(&self, path: &Path) -> Result<Box<dyn Decoder>, Error> {

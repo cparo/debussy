@@ -13,6 +13,7 @@ use platform_interfaces::{Codecs, EncodeSettings, Encoder, FlacDepth};
 use signal_graph::{NodeId, Runner};
 use wav_files::{Channels, SampleFormat, Spec, WavWriter};
 
+use crate::convert::Converter;
 use crate::error::Error;
 use crate::lame::Lame;
 
@@ -38,7 +39,8 @@ pub enum ExportFormat {
     Wav(WavDepth),
     /// FLAC through the platform codecs, dithered to its depth first.
     Flac(FlacDepth),
-    /// AAC through the platform codecs.
+    /// AAC through the platform codecs, converted to a sample rate they encode and dithered to 16
+    /// bits first if they need it.
     Aac {
         /// Bit rate in kbit/s.
         bitrate_kbps: u32,
@@ -117,12 +119,119 @@ enum Sink {
     Codec(Box<dyn Encoder>),
 }
 
-/// Exports `render` to `path` as `format` with `channels`, at the project's `sample_rate`. MP3
-/// needs `lame`, the host's LAME found at startup.
+/// The exported file being written: the mix in, folded, converted, dithered and encoded.
+struct Output<'a> {
+    sink: Sink,
+    channels: ExportChannels,
+    path: &'a Path,
+    /// One per channel, if the file is at another sample rate than the project.
+    converters: Vec<Converter>,
+    /// One per channel, if the file's samples are integers.
+    ditherers: Vec<Ditherer>,
+    /// The next samples to write, per channel; the second is empty for mono.
+    planar: [Vec<f32>; 2],
+    interleaved: Vec<f32>,
+}
+
+impl Output<'_> {
+    /// Writes a block of the stereo mix.
+    fn mix(&mut self, l: &[f32], r: &[f32]) -> Result<(), Error> {
+        let [left, right] = &mut self.planar;
+        left.clear();
+        right.clear();
+        match self.channels {
+            ExportChannels::Stereo => {
+                left.extend_from_slice(l);
+                right.extend_from_slice(r);
+            }
+            ExportChannels::Mono => {
+                left.resize(l.len(), 0.0);
+                fold_to_mono(l, r, left);
+            }
+        }
+        for (converter, samples) in self.converters.iter_mut().zip(&mut self.planar) {
+            let input = std::mem::take(samples);
+            converter.push(&input, &mut |ready| {
+                samples.extend_from_slice(ready);
+                Ok(())
+            })?;
+        }
+        self.write()
+    }
+
+    /// Dithers and writes `planar`.
+    fn write(&mut self) -> Result<(), Error> {
+        for (ditherer, samples) in self.ditherers.iter_mut().zip(&mut self.planar) {
+            ditherer.process(samples);
+        }
+        let [left, right] = &self.planar;
+        let stereo = self.channels == ExportChannels::Stereo;
+        match &mut self.sink {
+            Sink::Wav(writer) => {
+                let result = if stereo {
+                    writer.write(&[left, right])
+                } else {
+                    writer.write(&[left])
+                };
+                result.map_err(|source| Error::Wav {
+                    path: self.path.to_owned(),
+                    source,
+                })
+            }
+            Sink::Codec(encoder) => {
+                self.interleaved.clear();
+                if stereo {
+                    let frames = left.iter().zip(right).flat_map(|(&a, &b)| [a, b]);
+                    self.interleaved.extend(frames);
+                } else {
+                    self.interleaved.extend_from_slice(left);
+                }
+                encoder
+                    .write(&self.interleaved)
+                    .map_err(|source| Error::Codec {
+                        path: self.path.to_owned(),
+                        source,
+                    })
+            }
+        }
+    }
+
+    /// Writes what the converters still hold and completes the file.
+    fn finish(mut self) -> Result<(), Error> {
+        if !self.converters.is_empty() {
+            for (converter, samples) in self.converters.iter_mut().zip(&mut self.planar) {
+                samples.clear();
+                converter.finish(&mut |ready| {
+                    samples.extend_from_slice(ready);
+                    Ok(())
+                })?;
+            }
+            self.write()?;
+        }
+        let path = self.path;
+        match self.sink {
+            Sink::Wav(writer) => {
+                writer.finish().map_err(|source| Error::Wav {
+                    path: path.to_owned(),
+                    source,
+                })?;
+            }
+            Sink::Codec(encoder) => encoder.finish().map_err(|source| Error::Codec {
+                path: path.to_owned(),
+                source,
+            })?,
+        }
+        Ok(())
+    }
+}
+
+/// Exports `render` to `path` as `format` with `channels`, at the project's `sample_rate`, or for
+/// AAC at the nearest the platform's encoder takes. MP3 needs `lame`, the host's LAME found at
+/// startup.
 ///
 /// # Errors
 ///
-/// [`Error::Render`], [`Error::Wav`], [`Error::Codec`], [`Error::Io`], or
+/// [`Error::Render`], [`Error::Wav`], [`Error::Codec`], [`Error::Resample`], [`Error::Io`], or
 /// [`Error::Mp3Unavailable`] for MP3 without `lame`.
 pub fn export(
     render: OfflineRender<'_>,
@@ -133,18 +242,19 @@ pub fn export(
     codecs: &dyn Codecs,
     lame: Option<&Lame>,
 ) -> Result<(), Error> {
-    let count = match channels {
+    let count: u16 = match channels {
         ExportChannels::Stereo => 2,
         ExportChannels::Mono => 1,
-    };
-    let wav_error = |source| Error::Wav {
-        path: path.to_owned(),
-        source,
     };
     let codec_error = |source| Error::Codec {
         path: path.to_owned(),
         source,
     };
+    let aac = match format {
+        ExportFormat::Aac { .. } => codecs.aac_encoding(),
+        _ => None,
+    };
+    let encoded_rate = aac.map_or(sample_rate, |aac| aac.sample_rate_for(sample_rate));
     let depth = match format {
         ExportFormat::Wav(WavDepth::Int16)
         | ExportFormat::Flac(FlacDepth::Int16)
@@ -152,9 +262,21 @@ pub fn export(
         ExportFormat::Wav(WavDepth::Int24) | ExportFormat::Flac(FlacDepth::Int24) => {
             Some(Depth::Int24)
         }
-        ExportFormat::Wav(WavDepth::Float32) | ExportFormat::Aac { .. } => None,
+        ExportFormat::Wav(WavDepth::Float32) => None,
+        ExportFormat::Aac { .. } => aac.filter(|a| a.sixteen_bit).map(|_| Depth::Int16),
     };
-    let mut sink = match format {
+    let mut converters = Vec::new();
+    if encoded_rate != sample_rate {
+        for _ in 0..count {
+            converters.push(Converter::new(sample_rate, encoded_rate)?);
+        }
+    }
+    let encoder = |settings| {
+        codecs
+            .encode(path, settings, encoded_rate, count)
+            .map_err(codec_error)
+    };
+    let sink = match format {
         ExportFormat::Wav(wav_depth) => {
             let spec = Spec {
                 channels: if count == 2 {
@@ -173,80 +295,34 @@ pub fn export(
                 path: path.to_owned(),
                 source,
             })?;
-            Sink::Wav(WavWriter::new(BufWriter::new(file), spec).map_err(wav_error)?)
+            let writer = WavWriter::new(BufWriter::new(file), spec);
+            Sink::Wav(writer.map_err(|source| Error::Wav {
+                path: path.to_owned(),
+                source,
+            })?)
         }
-        ExportFormat::Flac(depth) => Sink::Codec(
-            codecs
-                .encode(
-                    path,
-                    EncodeSettings::Flac { depth },
-                    sample_rate,
-                    count as u16,
-                )
-                .map_err(codec_error)?,
-        ),
-        ExportFormat::Aac { bitrate_kbps } => Sink::Codec(
-            codecs
-                .encode(
-                    path,
-                    EncodeSettings::Aac { bitrate_kbps },
-                    sample_rate,
-                    count as u16,
-                )
-                .map_err(codec_error)?,
-        ),
+        ExportFormat::Flac(depth) => Sink::Codec(encoder(EncodeSettings::Flac { depth })?),
+        ExportFormat::Aac { bitrate_kbps } => {
+            Sink::Codec(encoder(EncodeSettings::Aac { bitrate_kbps })?)
+        }
         ExportFormat::Mp3 { bitrate } => {
             let lame = lame.ok_or(Error::Mp3Unavailable)?;
             Sink::Codec(Box::new(
-                lame.encoder(path, bitrate.kbps(), sample_rate, count as u16)
+                lame.encoder(path, bitrate.kbps(), sample_rate, count)
                     .map_err(codec_error)?,
             ))
         }
     };
-    let mut ditherers: Vec<Ditherer> = depth
-        .map(|d| DITHER_SEEDS.iter().map(|&s| Ditherer::new(d, s)).collect())
-        .unwrap_or_default();
-    let mut left = Vec::with_capacity(render.block_frames);
-    let mut right = Vec::with_capacity(render.block_frames);
-    let mut interleaved = Vec::with_capacity(2 * render.block_frames);
-    let mut write = |l: &[f32], r: &[f32]| -> Result<(), Error> {
-        left.clear();
-        right.clear();
-        match channels {
-            ExportChannels::Stereo => {
-                left.extend_from_slice(l);
-                right.extend_from_slice(r);
-            }
-            ExportChannels::Mono => {
-                left.resize(l.len(), 0.0);
-                fold_to_mono(l, r, &mut left);
-            }
-        }
-        if let [first, rest @ ..] = ditherers.as_mut_slice() {
-            first.process(&mut left);
-            if let Some(second) = rest.first_mut() {
-                second.process(&mut right);
-            }
-        }
-        match &mut sink {
-            Sink::Wav(writer) => {
-                let result = if count == 2 {
-                    writer.write(&[&left, &right])
-                } else {
-                    writer.write(&[&left])
-                };
-                result.map_err(wav_error)
-            }
-            Sink::Codec(encoder) => {
-                interleaved.clear();
-                if count == 2 {
-                    interleaved.extend(left.iter().zip(&right).flat_map(|(&a, &b)| [a, b]));
-                } else {
-                    interleaved.extend_from_slice(&left);
-                }
-                encoder.write(&interleaved).map_err(codec_error)
-            }
-        }
+    let mut output = Output {
+        sink,
+        channels,
+        path,
+        converters,
+        ditherers: depth
+            .map(|d| DITHER_SEEDS.iter().map(|&s| Ditherer::new(d, s)).collect())
+            .unwrap_or_default(),
+        planar: Default::default(),
+        interleaved: Vec::new(),
     };
     let mut failure: Option<Error> = None;
     let rendered = audio_engine::render(
@@ -258,7 +334,7 @@ pub fn export(
         render.frames,
         render.block_frames,
         &mut |l, r| {
-            write(l, r).map_err(|error| {
+            output.mix(l, r).map_err(|error| {
                 let message = error.to_string();
                 failure = Some(error);
                 audio_engine::Error::Output(message.into())
@@ -269,11 +345,5 @@ pub fn export(
         return Err(error);
     }
     rendered?;
-    match sink {
-        Sink::Wav(writer) => {
-            writer.finish().map_err(wav_error)?;
-        }
-        Sink::Codec(encoder) => encoder.finish().map_err(codec_error)?,
-    }
-    Ok(())
+    output.finish()
 }

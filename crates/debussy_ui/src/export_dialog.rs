@@ -8,8 +8,6 @@ use crate::app::Message;
 use crate::theme;
 use crate::view::{self, Face, group, tool};
 
-/// The AAC bit rates offered, in kilobits per second, lowest first.
-pub const AAC_BITRATES: [u32; 3] = [128, 192, 256];
 /// The MP3 bit rates offered, in kilobits per second, lowest first.
 pub const MP3_BITRATES: [u32; 3] = [128, 256, 320];
 /// The dialog's width, in logical pixels.
@@ -71,7 +69,7 @@ pub struct ExportSettings {
     pub wav_depth: ExportDepth,
     /// FLAC's sample format: 16- or 24-bit.
     pub flac_depth: ExportDepth,
-    /// AAC's bit rate: one of [`AAC_BITRATES`].
+    /// AAC's bit rate: one of [`ExportOffer::aac_kbps`].
     pub aac_kbps: u32,
     /// MP3's bit rate: one of [`MP3_BITRATES`].
     pub mp3_kbps: u32,
@@ -93,27 +91,55 @@ impl Default for ExportSettings {
     }
 }
 
+/// The formats that can be exported here, besides WAV, which always can.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ExportOffer {
+    /// Whether FLAC is.
+    pub flac: bool,
+    /// The AAC bit rates offered, in kilobits per second, lowest first; none without AAC.
+    pub aac_kbps: Vec<u32>,
+    /// Whether MP3 is: the host has LAME (ADR-0129).
+    pub mp3: bool,
+    /// Why formats the system usually has are missing, in words for the user, if they are.
+    pub note: Option<String>,
+}
+
+impl ExportOffer {
+    /// Whether `kind` is offered.
+    pub fn has(&self, kind: ExportKind) -> bool {
+        match kind {
+            ExportKind::Wav => true,
+            ExportKind::Flac => self.flac,
+            ExportKind::Aac => !self.aac_kbps.is_empty(),
+            ExportKind::Mp3 => self.mp3,
+        }
+    }
+}
+
 impl ExportSettings {
-    /// These settings with anything not offered put back to its default: MP3 when `mp3` is
-    /// false, a 32-bit float FLAC, or a bit rate not on the lists.
-    pub fn offered(self, mp3: bool) -> ExportSettings {
+    /// These settings with anything not in `offer` changed: another format to the default, a 32-bit
+    /// float FLAC to the default, an AAC bit rate to the nearest offered (the higher of two), and
+    /// an MP3 bit rate not on the list to the default.
+    pub fn offered(self, offer: &ExportOffer) -> ExportSettings {
         let defaults = ExportSettings::default();
+        let nearest_aac = offer
+            .aac_kbps
+            .iter()
+            .copied()
+            .min_by_key(|&k| (k.abs_diff(self.aac_kbps), std::cmp::Reverse(k)));
         ExportSettings {
-            format: if self.format == ExportKind::Mp3 && !mp3 {
-                defaults.format
-            } else {
+            format: if offer.has(self.format) {
                 self.format
+            } else {
+                defaults.format
             },
             flac_depth: if self.flac_depth == ExportDepth::Float32 {
                 defaults.flac_depth
             } else {
                 self.flac_depth
             },
-            aac_kbps: if AAC_BITRATES.contains(&self.aac_kbps) {
-                self.aac_kbps
-            } else {
-                defaults.aac_kbps
-            },
+            // Without AAC, the setting is kept for a system that has it.
+            aac_kbps: nearest_aac.unwrap_or(self.aac_kbps),
             mp3_kbps: if MP3_BITRATES.contains(&self.mp3_kbps) {
                 self.mp3_kbps
             } else {
@@ -129,8 +155,10 @@ impl ExportSettings {
 pub(crate) struct ExportDialog {
     /// The settings being chosen.
     pub(crate) settings: ExportSettings,
-    /// Whether MP3 is offered.
-    mp3: bool,
+    /// What is offered.
+    offer: ExportOffer,
+    /// The label of each AAC bit rate offered.
+    aac_labels: Vec<String>,
 }
 
 /// What a key message did to the dialog.
@@ -145,11 +173,16 @@ pub(crate) enum Key {
 }
 
 impl ExportDialog {
-    /// The dialog, opening on `settings`, offering MP3 if `mp3`.
-    pub(crate) fn new(settings: ExportSettings, mp3: bool) -> ExportDialog {
+    /// The dialog, opening on `settings`, with the formats in `offer`.
+    pub(crate) fn new(settings: ExportSettings, offer: ExportOffer) -> ExportDialog {
         ExportDialog {
-            settings: settings.offered(mp3),
-            mp3,
+            settings: settings.offered(&offer),
+            aac_labels: offer
+                .aac_kbps
+                .iter()
+                .map(|kbps| format!("{kbps} kbit/s"))
+                .collect(),
+            offer,
         }
     }
 
@@ -168,20 +201,24 @@ impl ExportDialog {
 
     /// Changes the settings to `settings`, as far as they are offered.
     pub(crate) fn set(&mut self, settings: ExportSettings) {
-        self.settings = settings.offered(self.mp3);
+        self.settings = settings.offered(&self.offer);
     }
 
     /// The dialog: a row each for the format, its setting and the channels, then Cancel and
     /// Export….
     pub(crate) fn view(&self) -> Element<'_, Message> {
         let s = self.settings;
-        let choose = |label: &'static str, changed: ExportSettings, lit: bool| {
+        fn choose(
+            label: &str,
+            changed: ExportSettings,
+            lit: bool,
+        ) -> (Face<'_>, Option<Message>, bool) {
             (
                 Face::Label(label),
                 Some(Message::ExportSettings(changed)),
                 lit,
             )
-        };
+        }
         let kinds = [
             ExportKind::Wav,
             ExportKind::Flac,
@@ -190,7 +227,7 @@ impl ExportDialog {
         ];
         let formats = kinds
             .into_iter()
-            .filter(|&k| k != ExportKind::Mp3 || self.mp3)
+            .filter(|&k| self.offer.has(k))
             .map(|k| choose(k.label(), ExportSettings { format: k, ..s }, s.format == k))
             .collect();
         let (setting, options): (&str, Vec<_>) = match s.format {
@@ -229,10 +266,11 @@ impl ExportDialog {
             ),
             ExportKind::Aac => (
                 "Bit rate",
-                AAC_BITRATES
-                    .into_iter()
-                    .zip(["128 kbit/s", "192 kbit/s", "256 kbit/s"])
-                    .map(|(k, label)| {
+                self.offer
+                    .aac_kbps
+                    .iter()
+                    .zip(&self.aac_labels)
+                    .map(|(&k, label)| {
                         choose(label, ExportSettings { aac_kbps: k, ..s }, s.aac_kbps == k)
                     })
                     .collect(),
@@ -272,8 +310,14 @@ impl ExportDialog {
             line("Format", formats),
             line(setting, options),
             line("Channels", channels),
-            buttons,
         ]
+        .push(
+            self.offer
+                .note
+                .as_ref()
+                .map(|note| text(note).size(view::TOOL_TEXT)),
+        )
+        .push(buttons)
         .spacing(16);
         container(body)
             .padding(16)
@@ -288,6 +332,16 @@ mod tests {
     use super::*;
     use crate::node_dialog::DialogMessage;
 
+    /// Everything, with the AAC bit rates `aac_kbps`.
+    fn offer(aac_kbps: &[u32]) -> ExportOffer {
+        ExportOffer {
+            flac: true,
+            aac_kbps: aac_kbps.to_vec(),
+            mp3: true,
+            note: None,
+        }
+    }
+
     #[test]
     fn test_offered_drops_what_is_not_offered() {
         let odd = ExportSettings {
@@ -297,19 +351,56 @@ mod tests {
             mp3_kbps: 192,
             ..ExportSettings::default()
         };
+        let all = offer(&[128, 192, 256]);
+        let without_mp3 = ExportOffer {
+            mp3: false,
+            ..all.clone()
+        };
         assert_eq!(
-            odd.offered(false),
+            odd.offered(&without_mp3),
             ExportSettings {
                 format: ExportKind::Wav,
                 ..ExportSettings::default()
             }
         );
-        assert_eq!(odd.offered(true).format, ExportKind::Mp3);
+        assert_eq!(odd.offered(&all).format, ExportKind::Mp3);
+        // With only WAV, the AAC setting is kept for a system that has AAC.
+        let flac = ExportSettings {
+            format: ExportKind::Flac,
+            ..odd
+        };
+        let only_wav = flac.offered(&ExportOffer::default());
+        assert_eq!((only_wav.format, only_wav.aac_kbps), (ExportKind::Wav, 320));
+    }
+
+    #[test]
+    fn test_offered_takes_the_nearest_aac_bit_rate() {
+        let with = |aac_kbps| ExportSettings {
+            aac_kbps,
+            ..ExportSettings::default()
+        };
+        let windows = offer(&[96, 128, 160, 192]);
+        for (saved, offered) in [(256, 192), (192, 192), (160, 160), (64, 96), (112, 128)] {
+            assert_eq!(with(saved).offered(&windows).aac_kbps, offered);
+        }
+        let mac = offer(&[128, 192, 256]);
+        for (saved, offered) in [(256, 256), (160, 192), (96, 128)] {
+            assert_eq!(with(saved).offered(&mac).aac_kbps, offered);
+        }
+    }
+
+    #[test]
+    fn test_new_labels_every_aac_bit_rate() {
+        let dialog = ExportDialog::new(ExportSettings::default(), offer(&[96, 128, 160, 192]));
+        assert_eq!(
+            dialog.aac_labels,
+            ["96 kbit/s", "128 kbit/s", "160 kbit/s", "192 kbit/s"]
+        );
     }
 
     #[test]
     fn test_key_enter_exports_and_escape_cancels() {
-        let dialog = ExportDialog::new(ExportSettings::default(), true);
+        let dialog = ExportDialog::new(ExportSettings::default(), offer(&[256]));
         assert_eq!(
             dialog.key(&Message::Dialog(DialogMessage::FocusPress)),
             Key::Press(Message::ConfirmExport)
@@ -327,7 +418,13 @@ mod tests {
 
     #[test]
     fn test_set_keeps_each_formats_setting() {
-        let mut dialog = ExportDialog::new(ExportSettings::default(), false);
+        let mut dialog = ExportDialog::new(
+            ExportSettings::default(),
+            ExportOffer {
+                mp3: false,
+                ..offer(&[256])
+            },
+        );
         dialog.set(ExportSettings {
             format: ExportKind::Flac,
             flac_depth: ExportDepth::Int16,
