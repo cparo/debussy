@@ -36,7 +36,7 @@ pub use device::{
     StreamConfig, fill_in_blocks, take_in_blocks,
 };
 pub use error::Error;
-pub use midi::TimedMessage;
+pub use midi::{Kind, Message, TimedMessage};
 pub use midi_io::{
     MidiDevices, MidiDirection, MidiEndpointId, MidiEndpointInfo, MidiInput, MidiInputCallback,
     MidiOutput,

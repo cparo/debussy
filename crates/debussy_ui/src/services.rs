@@ -387,6 +387,10 @@ pub trait Services {
     /// A message for the status line.
     fn open_midi_input(&mut self, track: TrackId, id: &str) -> Result<LiveInput, String>;
 
+    /// Why an open MIDI input or a routed MIDI output could not be connected to its endpoint, as when
+    /// another program has it, if the platform has said so since the last call.
+    fn midi_refusal(&mut self) -> Option<String>;
+
     /// Closes track `track`'s MIDI input, if open.
     fn close_midi_input(&mut self, track: TrackId);
 

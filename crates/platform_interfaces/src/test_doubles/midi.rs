@@ -38,6 +38,7 @@ struct State {
     endpoints: Vec<MidiEndpointInfo>,
     listeners: Vec<Listener>,
     inputs: Vec<Weak<InputShared>>,
+    outputs: Vec<Weak<OutputShared>>,
     sent: Vec<SentMessage>,
 }
 
@@ -46,6 +47,17 @@ struct InputShared {
     callback: Mutex<Box<dyn MidiInputCallback>>,
     dropped: AtomicU64,
     stopped: AtomicBool,
+    refused: AtomicBool,
+}
+
+struct OutputShared {
+    id: MidiEndpointId,
+    refused: AtomicBool,
+}
+
+/// What [`FakeMidi::hold`] has the inputs and outputs of endpoint `id` report.
+fn held(id: &MidiEndpointId) -> Error {
+    Error::NotAllowed(format!("another program has {:?}", id.0))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -83,6 +95,22 @@ impl FakeMidi {
     /// refuse to send, and the listeners are told.
     pub fn unplug(&self, id: &str) {
         self.set_online(id, false);
+    }
+
+    /// Has another program take endpoint `id`, as a platform that opens in the background finds out:
+    /// its open inputs and outputs report [`Error::NotAllowed`] once, and it is offline until
+    /// [`FakeMidi::replug`]. The listeners are not told.
+    pub fn hold(&self, id: &str) {
+        let mut state = lock(&self.state);
+        for input in state.inputs.iter().filter_map(Weak::upgrade) {
+            input.refused.fetch_or(input.id.0 == id, Ordering::AcqRel);
+        }
+        for output in state.outputs.iter().filter_map(Weak::upgrade) {
+            output.refused.fetch_or(output.id.0 == id, Ordering::AcqRel);
+        }
+        for endpoint in state.endpoints.iter_mut().filter(|e| e.id.0 == id) {
+            endpoint.online = false;
+        }
     }
 
     /// Brings endpoint `id` back online; its open inputs and outputs work again.
@@ -209,6 +237,7 @@ impl MidiDevices for FakeMidi {
             callback: Mutex::new(callback),
             dropped: AtomicU64::new(0),
             stopped: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
         });
         lock(&self.state).inputs.push(Arc::downgrade(&shared));
         Ok(Box::new(FakeInput { shared }))
@@ -216,8 +245,13 @@ impl MidiDevices for FakeMidi {
 
     fn open_output(&self, id: &MidiEndpointId) -> Result<Box<dyn MidiOutput>, Error> {
         self.find(id, MidiDirection::Output)?;
-        Ok(Box::new(FakeOutput {
+        let shared = Arc::new(OutputShared {
             id: id.clone(),
+            refused: AtomicBool::new(false),
+        });
+        lock(&self.state).outputs.push(Arc::downgrade(&shared));
+        Ok(Box::new(FakeOutput {
+            shared,
             midi: self.clone(),
         }))
     }
@@ -237,6 +271,9 @@ impl MidiInput for FakeInput {
     }
 
     fn take_error(&mut self) -> Option<Error> {
+        if self.shared.refused.swap(false, Ordering::AcqRel) {
+            return Some(held(&self.shared.id));
+        }
         self.shared.stopped.swap(false, Ordering::AcqRel).then(|| {
             Error::StreamStopped(format!("MIDI endpoint {:?} went away", self.shared.id.0))
         })
@@ -248,29 +285,34 @@ impl MidiInput for FakeInput {
 }
 
 struct FakeOutput {
-    id: MidiEndpointId,
+    shared: Arc<OutputShared>,
     midi: FakeMidi,
 }
 
 impl MidiOutput for FakeOutput {
     fn endpoint(&self) -> &MidiEndpointId {
-        &self.id
+        &self.shared.id
     }
 
     fn send(&mut self, at_host_nanos: Option<u64>, messages: &[Message]) -> Result<(), Error> {
-        if !self.midi.online(&self.id) {
+        if !self.midi.online(&self.shared.id) {
             return Err(Error::StreamStopped(format!(
                 "MIDI endpoint {:?} is offline",
-                self.id.0
+                self.shared.id.0
             )));
         }
         lock(&self.midi.state)
             .sent
             .extend(messages.iter().map(|&message| SentMessage {
-                endpoint: self.id.clone(),
+                endpoint: self.shared.id.clone(),
                 at_host_nanos,
                 message,
             }));
         Ok(())
+    }
+
+    fn take_error(&mut self) -> Option<Error> {
+        let refused = self.shared.refused.swap(false, Ordering::AcqRel);
+        refused.then(|| held(&self.shared.id))
     }
 }

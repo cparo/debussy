@@ -233,4 +233,8 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0207](0207-endpoints-are-paired-by-container-and-adapter-name.md) | Endpoints are paired by container and adapter name, and a saved device is found by its output | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
 | [ADR-0208](0208-recorded-input-is-kept-in-line-by-counting-frames.md) | Recorded input is kept in line by counting frames and device timestamps | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
 | [ADR-0209](0209-a-windows-input-that-cannot-be-used-leaves.md) | A Windows input that cannot be used leaves playback running | Accepted | [Windows audio input](../architecture/platform.md#windows-audio-input) |
+| [ADR-0210](0210-windows-midi-goes-through-the-windows-runtime-with.md) | Windows MIDI goes through the Windows Runtime with our own timed sender | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
+| [ADR-0211](0211-one-thread-sends-windows-midi-when-it-is-due-and.md) | One thread sends Windows MIDI when it is due, and closing sends what waits before the silence | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
+| [ADR-0212](0212-windows-midi-input-times-come-from-a-fixed-origin.md) | Windows MIDI input times come from a fixed origin and are kept near their arrival | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
+| [ADR-0213](0213-windows-midi-ports-are-opened-in-the-background.md) | Windows MIDI ports are opened in the background and shared | Accepted | [Windows MIDI devices](../architecture/platform.md#windows-midi-devices) |
 

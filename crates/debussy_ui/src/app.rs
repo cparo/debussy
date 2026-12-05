@@ -948,6 +948,7 @@ impl App {
         self.sync_click();
         // Any MIDI output node added, removed or re-pointed reaches its sender.
         self.sync_midi_outs();
+        self.report_midi_refusal();
         self.autosave();
     }
 

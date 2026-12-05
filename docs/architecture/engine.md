@@ -141,7 +141,8 @@ Stop and pause queue a silence into every MIDI output; the sender sends sustain 
 then All Notes Off (CC 123) on each of the 16 channels, just after the latest time it has
 scheduled on that output. Removing a MIDI output's route, changing its endpoint and quitting send
 that silence at once and again after the latest scheduled time, then close the output. A send the
-platform refuses because the endpoint went away marks the output lost and drops what reaches it;
+platform refuses because the endpoint went away, or an endpoint it reports that it cannot open, marks
+the output lost and drops what reaches it;
 the first send that succeeds after that, or a retry every 500 ms, sends the silence first. Offline
 render ignores MIDI outputs ([ADR-0162](../adrs/0162-midi-tracks-reach-hardware-synths-through-midi.md)).
 

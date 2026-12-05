@@ -123,6 +123,9 @@ is, after the count-in.
 3. Click **Arm** and choose your keyboard as the input. With **Monitor** on you hear what you play.
 4. Record as for audio. Notes you play during the count-in are heard but not recorded.
 
+On Windows, some MIDI devices work with one program at a time. If another program has yours, Debussy
+says so; close that program and Debussy connects by itself.
+
 To tighten the timing, stop, select a range over the track and press **Q**: pick a grid and a
 strength, then click **Quantize**. **Key…** in the ≡ menu sets which notes the track labels, or
 names each pitch for drums.

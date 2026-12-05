@@ -2,6 +2,7 @@
 //! outside this module denies `unsafe_code`.
 //!
 //! - `failure`: [`Failure`], the error of a Windows call.
+//! - `alarm`: [`Alarm`], a wait until a time or until woken, for timed MIDI (ADR-0211).
 //! - `library`: a library of Windows' own, loaded when first used.
 //! - `counter`: the performance counter, the clock of audio and MIDI.
 //! - `device_properties`: which hardware an audio endpoint is part of (ADR-0206).
@@ -14,6 +15,7 @@
 
 #![allow(unsafe_code)]
 
+mod alarm;
 mod counter;
 mod device_properties;
 mod failure;
@@ -24,6 +26,7 @@ mod sink_writer;
 mod source_reader;
 mod thread_priority;
 
+pub(crate) use alarm::Alarm;
 pub(crate) use counter::performance_counter;
 pub(crate) use device_properties::container_id;
 pub(crate) use failure::Failure;

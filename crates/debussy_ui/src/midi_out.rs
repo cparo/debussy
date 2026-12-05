@@ -103,6 +103,14 @@ impl App {
         }
     }
 
+    /// Says why a MIDI endpoint could not be connected to, if one could not. Called with every
+    /// update, so each display frame while a MIDI track is armed.
+    pub(crate) fn report_midi_refusal(&mut self) {
+        if let Some(why) = self.services.midi_refusal() {
+            self.status = Some(why);
+        }
+    }
+
     /// Brings the engine's MIDI output routes and the services' senders in step with the MIDI
     /// output nodes the running graph holds, and reads which endpoints are lost.
     pub(crate) fn sync_midi_outs(&mut self) {

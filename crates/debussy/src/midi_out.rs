@@ -7,12 +7,13 @@
 //! and subtracts the port's own latency, from the app settings, so the hardware sounds as the
 //! block is heard; a time already past is sent now. A silence (stop or pause) sends sustain off
 //! and All Notes Off on every channel just after the latest message scheduled. A port that goes
-//! away is marked lost and what reaches it is dropped; when it returns, All Notes Off goes first.
+//! away, or that the platform says it cannot open, is marked lost and what reaches it is dropped;
+//! when it can be used again, All Notes Off goes first.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender as CommandSender, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -104,6 +105,8 @@ pub(crate) struct Sender {
     output_nanos: u64,
     ports: BTreeMap<String, u64>,
     silence: Vec<Message>,
+    /// Why a port could not be opened, until the control side takes it.
+    refusal: Arc<Mutex<Option<String>>>,
 }
 
 impl Sender {
@@ -114,6 +117,7 @@ impl Sender {
             output_nanos: 0,
             ports: BTreeMap::new(),
             silence: silence_messages(),
+            refusal: Arc::default(),
         }
     }
 
@@ -197,6 +201,22 @@ impl Sender {
         route.output = None;
     }
 
+    /// Marks the outputs lost whose platform says so before anything is sent to them, and keeps why
+    /// one could not be opened.
+    fn take_errors(&mut self) {
+        for route in self.routes.values_mut() {
+            let Some(error) = route.output.as_mut().and_then(|o| o.take_error()) else {
+                continue;
+            };
+            route.lost.store(true, Ordering::Release);
+            // The interface marks a port that went away, and that says enough.
+            if !matches!(error, PlatformError::StreamStopped(_)) {
+                let mut refusal = self.refusal.lock().unwrap_or_else(PoisonError::into_inner);
+                *refusal = Some(error.to_string());
+            }
+        }
+    }
+
     /// Sends everything queued, then retries lost ports if `retry`. Returns whether anything
     /// was queued.
     fn pump(&mut self, retry: bool) -> bool {
@@ -217,6 +237,7 @@ impl Sender {
             }
         }
         if retry {
+            self.take_errors();
             let lost: Vec<NodeId> = self
                 .routes
                 .iter()
@@ -289,6 +310,8 @@ pub(crate) struct MidiOuts {
     commands: CommandSender<Command>,
     /// Each routed node's event sink, port and lost flag.
     routes: BTreeMap<NodeId, (GraphNodeId, String, Arc<AtomicBool>)>,
+    /// Why a port could not be opened, from the sender.
+    refusal: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -296,13 +319,16 @@ impl MidiOuts {
     /// Starts the sender thread over `midi`.
     pub(crate) fn start(midi: Arc<dyn MidiDevices>) -> Self {
         let (commands, receiver) = mpsc::channel();
+        let sender = Sender::new(midi);
+        let refusal = Arc::clone(&sender.refusal);
         let thread = std::thread::Builder::new()
             .name("midi-out".to_owned())
-            .spawn(move || run(Sender::new(midi), receiver))
+            .spawn(move || run(sender, receiver))
             .ok();
         MidiOuts {
             commands,
             routes: BTreeMap::new(),
+            refusal,
             thread,
         }
     }
@@ -361,6 +387,12 @@ impl MidiOuts {
             output_nanos,
             ports,
         });
+    }
+
+    /// Why a port could not be opened, if one could not since the last call.
+    pub(crate) fn take_refusal(&self) -> Option<String> {
+        let mut refusal = self.refusal.lock().unwrap_or_else(PoisonError::into_inner);
+        refusal.take()
     }
 
     /// Whether node `node`'s port is lost or missing.
@@ -649,6 +681,28 @@ mod tests {
         rig.engine.pause()?;
         rig.sender.pump(true);
         assert!(!rig.lost.load(Ordering::Acquire));
+        Ok(())
+    }
+
+    #[test]
+    fn test_port_held_by_another_program_is_lost_with_its_reason_until_free() -> TestResult {
+        let mut rig = Rig::new()?;
+        rig.midi.hold("out");
+        rig.sender.pump(true);
+        assert!(rig.lost.load(Ordering::Acquire));
+        let refusal = Arc::clone(&rig.sender.refusal);
+        let taken = || {
+            let mut refusal = refusal.lock().unwrap_or_else(PoisonError::into_inner);
+            refusal.take()
+        };
+        assert!(taken().is_some_and(|m| m.contains("another program")));
+        rig.sender.pump(true);
+        assert!(rig.lost.load(Ordering::Acquire));
+        assert_eq!(taken(), None, "said once");
+        rig.midi.replug("out");
+        rig.sender.pump(true);
+        assert!(!rig.lost.load(Ordering::Acquire));
+        assert_eq!(rig.midi.sent().len(), 32);
         Ok(())
     }
 

@@ -429,6 +429,11 @@ impl Services for Fake {
         Ok(input)
     }
 
+    fn midi_refusal(&mut self) -> Option<String> {
+        let error = self.midi_open.values_mut().find_map(|i| i.take_error());
+        error.map(|e| e.to_string())
+    }
+
     fn close_midi_input(&mut self, track: TrackId) {
         self.midi_open.remove(&track);
     }
@@ -3433,6 +3438,23 @@ const MIDI_PERIOD: u64 = 256 * 1_000_000_000 / 48_000;
 /// The host time at which a message lands at frame `frame` of block `block`.
 fn landing(block: u64, frame: u64) -> u64 {
     MIDI_BASE + block * MIDI_PERIOD - MIDI_PERIOD + frame * 20_834
+}
+
+#[test]
+fn test_midi_input_held_by_another_program_is_said_on_the_status_line() -> Result<(), Box<dyn Error>>
+{
+    let mut session = Session::new_project();
+    let keys = session.add_midi_track("Keys")?;
+    let (mut app, _processor, calls, _) = app_over(&session, None)?;
+    let midi = calls.borrow().midi.clone();
+    midi.add_endpoint("kb", "Keyboard", MidiDirection::Input);
+    app.update(Message::Arm(keys));
+    assert_eq!(app.status(), None);
+    midi.hold("kb");
+    app.update(Message::Tick);
+    let said = app.status().unwrap_or_default();
+    assert!(said.contains("another program"), "{said:?}");
+    Ok(())
 }
 
 #[test]
