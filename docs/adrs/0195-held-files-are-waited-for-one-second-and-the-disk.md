@@ -1,7 +1,7 @@
 # ADR-0195 — Held files are waited for one second, and the disk decides which names are one file
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #237
 - **Architecture:** [File names](../architecture/project.md#file-names)

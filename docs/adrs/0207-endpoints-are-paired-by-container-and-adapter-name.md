@@ -1,7 +1,7 @@
 # ADR-0207 — Endpoints are paired by container and adapter name, and a saved device is found by its output
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #240
 - **Architecture:** [Windows audio input](../architecture/platform.md#windows-audio-input)

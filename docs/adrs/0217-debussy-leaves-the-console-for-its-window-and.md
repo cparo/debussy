@@ -1,7 +1,7 @@
 # ADR-0217 — Debussy leaves the console for its window and shows startup errors only to a user
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #244
 - **Architecture:** [Printed messages and startup errors](../architecture/startup.md#printed-messages-and-startup-errors)

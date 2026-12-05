@@ -1,7 +1,7 @@
 # ADR-0208 — Recorded input is kept in line by counting frames and device timestamps
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #240
 - **Architecture:** [Windows audio input](../architecture/platform.md#windows-audio-input)

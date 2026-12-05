@@ -1,7 +1,7 @@
 # ADR-0205 — Windows audio and MIDI share the performance counter in 100 ns units, and a device states its own rate
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #239
 - **Architecture:** [Audio device I/O](../architecture/platform.md#audio-device-io)
