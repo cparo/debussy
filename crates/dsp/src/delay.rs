@@ -3,6 +3,8 @@
 //! (`docs/architecture/delay-and-reverb.md` "Delay" and "Reverb",
 //! `docs/architecture/modulation.md` "Modulated delay").
 
+use crate::flush::flush;
+
 /// A circular buffer of past samples, read at a tap of a whole number of frames. Allocates only
 /// in [`TapDelay::new`].
 #[derive(Debug, Clone, PartialEq)]
@@ -92,10 +94,11 @@ impl TapDelay {
         )
     }
 
-    /// Writes the next sample.
+    /// Writes the next sample, [`flush`]ed, so that a feedback loop through the line decays to
+    /// silence.
     pub fn write(&mut self, sample: f32) {
         if let Some(slot) = self.buffer.get_mut(self.position) {
-            *slot = sample;
+            *slot = flush(sample);
         }
         self.position += 1;
         if self.position == self.buffer.len() {
@@ -139,6 +142,18 @@ mod tests {
         assert_eq!(line.read(1), 8.0);
         assert_eq!(line.read(3), 6.0);
         assert_eq!(line.read(5), 4.0);
+    }
+
+    #[test]
+    fn test_write_flushes_so_a_loop_falls_silent() {
+        let mut line = TapDelay::new(10);
+        line.write(1e-29);
+        assert_eq!(line.read(1), 1e-29);
+        for _ in 0..500 {
+            let fed = 0.9 * line.read(10);
+            line.write(fed);
+        }
+        assert!((1..=10).all(|tap| line.read(tap) == 0.0));
     }
 
     #[test]

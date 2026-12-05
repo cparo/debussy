@@ -11,6 +11,8 @@
 
 use std::f32::consts::FRAC_PI_2;
 
+use dsp::flush_all;
+
 use crate::error::Error;
 
 /// The length of the crossfade at each edge of an overlap, in seconds.
@@ -160,6 +162,8 @@ impl TrackRenderer {
                 audio
                     .read(clip.file, clip.offset + (frame - clip.position), samples)
                     .map_err(Error::ClipAudio)?;
+                // A 32-bit float file can hold subnormal samples.
+                flush_all(samples);
                 let target = &mut out[(frame - start) as usize..][..n];
                 for (i, (sample, mixed)) in samples.iter().zip(target).enumerate() {
                     let k = frame - clip.position + i as u64;

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 use audio_buffers::{Block, Layout};
-use dsp::FOLD_DOWN_GAIN;
+use dsp::{FOLD_DOWN_GAIN, flush_all};
 use midi::EventBuffer;
 use modulation::{Cursor, Curve};
 
@@ -384,7 +384,8 @@ fn run_steps(
     }
 }
 
-/// Sums or merges every feed into slot `index`'s inputs over `start..start + frames`.
+/// Sums or merges every feed into slot `index`'s inputs over `start..start + frames`, and flushes
+/// the sums: no node, and no feedback delay, is given a subnormal sample (ADR-0197).
 fn gather(slots: &mut [Slot], index: usize, start: usize, frames: usize, overflows: &AtomicU64) {
     // Taking the vectors leaves empty ones, which neither allocate nor free.
     let mut inputs = std::mem::take(&mut slots[index].inputs);
@@ -410,6 +411,16 @@ fn gather(slots: &mut [Slot], index: usize, start: usize, frames: usize, overflo
             }
             // Connections join ports of one type, so nothing else occurs.
             _ => {}
+        }
+    }
+    for block in inputs.iter_mut().filter_map(PortBuffer::audio_mut) {
+        for channel in 0..block.channels() {
+            if let Some(range) = block
+                .channel_mut(channel)
+                .and_then(|s| s.get_mut(start..start + frames))
+            {
+                flush_all(range);
+            }
         }
     }
     slots[index].inputs = inputs;

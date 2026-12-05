@@ -57,6 +57,24 @@ Each crate containing real-time code must carry a `clippy.toml` whose `disallowe
 `disallowed-methods` ban locks (`Mutex`, `RwLock`, `Condvar`), file and network I/O, sleeping,
 and printing ([ADR-0010](../adrs/0010-real-time-code-is-checked-by-an-allocator-guard.md)).
 
+## Subnormal floats
+
+Audio code must not go on computing with subnormal floats, which x86-64 processors handle slowly.
+Decayed values are replaced with 0 in the DSP code that playback and export share; the processor's
+floating-point modes are never changed
+([ADR-0196](../adrs/0196-decayed-state-is-flushed-to-zero-in-the-dsp-code.md)).
+
+`dsp::flush` gives 0 for a magnitude below 1e-30 (−600 dBFS) and any other value unchanged. It is
+applied to every sample of: the state of a recursive filter or level detector; what is written to a
+delay line an effect may feed back; every audio input of every node, after its connections are
+summed; clip samples as they are read; and a sampler zone's file as it is loaded. It is never applied
+once per block, so the result does not depend on the block size
+([ADR-0197](../adrs/0197-every-sample-below-1e-30-is-flushed-in-filters.md)).
+
+`crates/engine_bridge/tests/subnormals.rs` checks that every effect's tail ends in silence without a
+subnormal sample. Its ignored tests print block times; run them in a release build after changing
+recursive DSP code.
+
 ## Clip playback
 
 Each track channel is one disk stream (see "Disk streaming"). Its source renders the track's clips

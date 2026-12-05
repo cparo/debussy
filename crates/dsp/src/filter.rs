@@ -10,6 +10,8 @@
 
 use std::f32::consts::PI;
 
+use crate::flush::flush;
+
 /// The highest frequency a designer uses, as a fraction of the sample rate; higher ones are
 /// lowered to it, keeping the prewarped `tan` finite.
 pub const MAX_FREQUENCY_RATIO: f32 = 0.49;
@@ -237,8 +239,8 @@ impl Svf {
         let v3 = input - self.ic2eq;
         let v1 = c.a1 * self.ic1eq + c.a2 * v3;
         let v2 = self.ic2eq + c.a2 * self.ic1eq + c.a3 * v3;
-        self.ic1eq = 2.0 * v1 - self.ic1eq;
-        self.ic2eq = 2.0 * v2 - self.ic2eq;
+        self.ic1eq = flush(2.0 * v1 - self.ic1eq);
+        self.ic2eq = flush(2.0 * v2 - self.ic2eq);
         c.m0 * input + c.m1 * v1 + c.m2 * v2
     }
 
@@ -324,7 +326,7 @@ impl OnePole {
     pub fn process(&mut self, input: f32, c: &OnePoleCoefficients) -> f32 {
         let v = (input - self.state) * c.gain;
         let low = v + self.state;
-        self.state = low + v;
+        self.state = flush(low + v);
         c.m0 * input + c.m1 * low
     }
 
@@ -392,6 +394,25 @@ mod tests {
         low.reset();
         assert_eq!(low, OnePole::new());
     }
+
+    #[test]
+    fn test_process_silence_brings_the_filters_to_rest() {
+        // A low, narrow filter at a level whose tail would pass through the subnormal floats.
+        let (mut svf, mut one_pole) = (Svf::new(), OnePole::new());
+        let two = SvfCoefficients::low_pass(100.0, 4.0, 48_000.0);
+        let one = OnePoleCoefficients::low_pass(100.0, 48_000.0);
+        for _ in 0..100 {
+            svf.process(1e-25, &two);
+            one_pole.process(1e-25, &one);
+        }
+        assert_ne!((svf, one_pole), (Svf::new(), OnePole::new()));
+        for _ in 0..48_000 {
+            assert!(!svf.process(0.0, &two).is_subnormal());
+            assert!(!one_pole.process(0.0, &one).is_subnormal());
+        }
+        assert_eq!((svf, one_pole), (Svf::new(), OnePole::new()));
+    }
+
     #[test]
     fn test_magnitude_matches_designed_gains() {
         let db = |m: Option<f32>| m.map(|m| 20.0 * m.log10()).unwrap_or(f32::NAN);

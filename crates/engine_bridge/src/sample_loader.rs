@@ -103,6 +103,8 @@ fn read(path: PathBuf, rate: u32) -> Result<Arc<[f32]>, String> {
         done += read;
     }
     samples.truncate(done);
+    // A 32-bit float file can hold subnormal samples, which a voice would interpolate between.
+    dsp::flush_all(&mut samples);
     Ok(samples.into())
 }
 
@@ -155,6 +157,15 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again));
         samples.retain(&BTreeSet::new());
         assert!(samples.load("a.wav", 48_000).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn test_load_flushes_subnormal_samples() -> Result<(), Box<dyn Error>> {
+        let dir = scratch("subnormal")?;
+        write(&dir.join("a.wav"), &[&[0.5, 1e-40, -1e-40, -1e-20]], 48_000)?;
+        let samples = Samples::new(&dir).load("a.wav", 48_000);
+        assert_eq!(samples.as_deref(), Some(&[0.5, 0.0, 0.0, -1e-20][..]));
         Ok(())
     }
 

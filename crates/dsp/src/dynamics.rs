@@ -7,6 +7,8 @@
 //! M. Massberg and J. D. Reiss ("Digital Dynamic Range Compressor Design — A Tutorial and
 //! Analysis", JAES 60(6), 2012), used on both sides of the threshold (ADR-0099).
 
+use crate::flush::flush;
+
 /// The lowest level the curve sees, in dB; quieter levels, silence and NaN are raised to it, so
 /// the curve's arithmetic stays finite.
 pub const FLOOR_DB: f32 = -200.0;
@@ -81,12 +83,12 @@ impl Ballistics {
     /// Smooths one sample of a detected level, returning the new level.
     pub fn process(&mut self, input: f32) -> f32 {
         if input > self.level {
-            self.level += self.attack * (input - self.level);
+            self.level = flush(self.level + self.attack * (input - self.level));
             self.held = self.hold;
         } else if self.held > 0 {
             self.held -= 1;
         } else {
-            self.level += self.release * (input - self.level);
+            self.level = flush(self.level + self.release * (input - self.level));
         }
         self.level
     }
@@ -323,6 +325,19 @@ mod tests {
             let above = transfer_db(edge + 1e-3, &curve, Some(&soft));
             assert!((below - above).abs() < 1e-2);
         }
+    }
+
+    #[test]
+    fn test_ballistics_release_reaches_zero() {
+        let mut ballistics = Ballistics::new();
+        ballistics.set_times(0.0, 0.1, 0.0, 48_000.0);
+        assert_eq!(ballistics.process(1e-25), 1e-25);
+        for _ in 0..96_000 {
+            assert!(!ballistics.process(0.0).is_subnormal());
+        }
+        assert_eq!(ballistics.level(), 0.0);
+        // A subnormal input is no level at all.
+        assert_eq!(ballistics.process(1e-40), 0.0);
     }
 
     #[test]
