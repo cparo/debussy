@@ -3,7 +3,8 @@
 ## Application settings
 
 The application keeps per-machine settings, outside any project, in
-`~/Library/Application Support/Debussy/settings.json`: a `format_version` (2) and the chosen audio
+`~/Library/Application Support/Debussy/settings.json` on macOS (for Windows, see
+[Folders](platform.md#folders)): a `format_version` (2) and the chosen audio
 device's id. The file is written crash-safely and read as untrusted input; a missing, newer or
 invalid file gives the defaults ([ADR-0059](../adrs/0059-the-window-imports-exports-and-picks-one-audio.md)).
 Since version 2 it also holds the click's `click_sound` (`block`, `click` or `stick`) and

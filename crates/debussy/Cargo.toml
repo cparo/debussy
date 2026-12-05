@@ -16,7 +16,6 @@ debussy_ui = { path = "../debussy_ui" }
 disk_streaming = { path = "../disk_streaming" }
 engine_bridge = { path = "../engine_bridge" }
 import_export = { path = "../import_export" }
-macos_platform = { path = "../macos_platform" }
 midi = { path = "../midi" }
 platform_interfaces = { path = "../platform_interfaces" }
 project_model = { path = "../project_model" }
@@ -24,6 +23,12 @@ project_storage = { path = "../project_storage" }
 rfd = { version = "=0.17.2", default-features = false }
 signal_graph = { path = "../signal_graph" }
 wav_files = { path = "../wav_files" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+macos_platform = { path = "../macos_platform" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows_platform = { path = "../windows_platform" }
 
 [lints]
 workspace = true

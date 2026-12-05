@@ -552,6 +552,7 @@ dependencies = [
  "rfd",
  "signal_graph",
  "wav_files",
+ "windows_platform",
 ]
 
 [[package]]
@@ -1618,6 +1619,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 name = "macos_platform"
 version = "0.2.0"
 dependencies = [
+ "audio_buffers",
  "block2 0.6.2",
  "cpal",
  "midi",
@@ -3703,6 +3705,14 @@ name = "windows_i686_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
+
+[[package]]
+name = "windows_platform"
+version = "0.2.0"
+dependencies = [
+ "platform_interfaces",
+ "windows 0.62.2",
+]
 
 [[package]]
 name = "windows_x86_64_gnu"

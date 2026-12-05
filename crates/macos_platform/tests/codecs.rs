@@ -1,6 +1,8 @@
 //! AudioToolbox codecs: FLAC and AAC round trips, MP3 decoding, and untrusted files refused
 //! without panicking, against the contract `platform_interfaces`' test doubles follow.
 
+#![cfg(target_os = "macos")]
+
 use std::error::Error;
 use std::f32::consts::TAU;
 use std::path::PathBuf;

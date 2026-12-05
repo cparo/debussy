@@ -215,4 +215,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0189](0189-windows-code-lives-in-a-windows-platform-crate.md) | Windows code lives in a windows_platform crate beside macos_platform and shares only the sample ring | Accepted | [Dependency rules](../architecture/crates.md#dependency-rules) |
 | [ADR-0190](0190-bsl-1-0-is-accepted-and-dependency-audits-cover.md) | BSL-1.0 is accepted and dependency audits cover Windows x86-64 | Accepted | [Dependency licences](../architecture/licensing.md#dependency-licences) |
 | [ADR-0191](0191-windows-apis-use-the-windows-crate-with-unsafe.md) | Windows APIs use the windows crate with unsafe confined to windows_platform's sys module | Accepted | [Dependency rules](../architecture/crates.md#dependency-rules) |
+| [ADR-0192](0192-windows-folders-and-free-space-come-from-windows.md) | Windows folders and free space come from Windows Runtime classes, and settings stay in local app data | Accepted | [Folders](../architecture/platform.md#folders) |
 

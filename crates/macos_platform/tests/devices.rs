@@ -1,6 +1,8 @@
 //! Audio devices through cpal. Machines without audio devices (CI runners may have none) skip
 //! the streaming test.
 
+#![cfg(target_os = "macos")]
+
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

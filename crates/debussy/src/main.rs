@@ -10,15 +10,17 @@ mod audio;
 mod export_settings;
 mod launcher;
 mod midi_out;
+mod platform;
 mod project;
 mod services;
 
 use anyhow::{Context, Result};
-use macos_platform::{documents, folders};
+use platform::{documents, folders};
 
 fn main() -> Result<()> {
     let args = args::parse(std::env::args().skip(1))?;
-    let settings_path = folders::settings_path().context("HOME is not set")?;
+    let settings_path =
+        folders::settings_path().context("the folder for the app settings could not be found")?;
     // Looked for once; MP3 export is offered only if it is found (ADR-0129).
     let lame = import_export::Lame::probe(&folders::lame_candidates());
     let launcher = launcher::AppLauncher::new(settings_path, folders::projects_dir(), lame.clone());

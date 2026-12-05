@@ -1,5 +1,5 @@
 //! [`MacDevices`]: audio devices through `cpal`, behind `platform_interfaces`
-//! (`docs/architecture/platform.md` "Audio device I/O", ADR-0009, ADR-0050, ADR-0052).
+//! (`docs/architecture/platform.md` "Audio device I/O", ADR-0009, ADR-0190, ADR-0052).
 //!
 //! `cpal` opens input and output as separate streams. A duplex stream here is both, on the same
 //! device and so the same clock: the input callback pushes samples into a [`SampleRing`] and the
@@ -9,14 +9,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
+use audio_buffers::SampleRing;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
 use platform_interfaces::{
     AudioCallback, AudioDevices, AudioStream, Buffers, DeviceId, DeviceInfo, Error, Latency,
     StreamConfig,
 };
-
-use crate::ring::SampleRing;
 
 /// Standard sample rates offered when a device's ranges include them, in hertz.
 const STANDARD_RATES: [u32; 13] = [

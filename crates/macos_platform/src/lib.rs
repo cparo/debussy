@@ -9,7 +9,6 @@
 //! # Modules
 //!
 //! - `devices`: [`MacDevices`], enumeration and duplex streams over `cpal` (ADR-0052).
-//! - `ring`: the lock-free sample ring between `cpal`'s input and output callbacks.
 //! - `codecs`: [`MacCodecs`], decoding and encoding through AudioToolbox, with the checks on
 //!   untrusted files.
 //! - `midi_devices`: [`MacMidi`], CoreMIDI endpoints, hot-plug, input validation and output
@@ -18,6 +17,7 @@
 //! - [`folders`]: the projects folder and the settings file's path.
 //! - `sys`: the `unsafe` AudioToolbox, Apple Event and CoreMIDI wrappers.
 
+#![cfg(target_os = "macos")]
 #![deny(unsafe_code)]
 
 mod codecs;
@@ -25,7 +25,6 @@ mod devices;
 pub mod documents;
 pub mod folders;
 mod midi_devices;
-mod ring;
 mod sys;
 
 pub use codecs::{MAX_CHANNELS, MAX_SAMPLE_RATE, MAX_SECONDS, MIN_SAMPLE_RATE, MacCodecs};

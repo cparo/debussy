@@ -11,7 +11,6 @@ use audio_engine::Engine;
 use debussy_ui::{App, Launcher, ProjectEntry, Start};
 use engine_bridge::{Bridge, Samples};
 use import_export::Lame;
-use macos_platform::{MacDevices, MacMidi, folders};
 use platform_interfaces::MidiDevices;
 use project_model::Session;
 use project_storage::{
@@ -19,6 +18,7 @@ use project_storage::{
 };
 use signal_graph::Config;
 
+use crate::platform::{SystemDevices, SystemMidi, folders};
 use crate::{audio, project, services};
 
 /// A project bundle's extension.
@@ -78,7 +78,7 @@ impl AppLauncher {
         Ok(Box::new(move || {
             let settings = AppSettings::load(&settings_path);
             let (audio, started) = audio::AudioOutput::start(
-                Box::new(MacDevices::new()),
+                Box::new(SystemDevices::new()),
                 rate,
                 processor,
                 settings.device.as_deref(),
@@ -141,10 +141,10 @@ impl AppLauncher {
     }
 }
 
-/// CoreMIDI's endpoints, or `None` (MIDI input then offered nowhere) if CoreMIDI refuses a
-/// client.
+/// The system's MIDI endpoints, or `None` (MIDI input then offered nowhere) if the system has no
+/// MIDI to give.
 fn midi_devices() -> Option<Box<dyn MidiDevices>> {
-    match MacMidi::new() {
+    match SystemMidi::new() {
         Ok(midi) => Some(Box::new(midi)),
         Err(error) => {
             eprintln!("debussy: MIDI is not available: {error}");

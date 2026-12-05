@@ -14,12 +14,13 @@ use engine_bridge::{Samples, midi_tracks, render_graph, track_renderers};
 use import_export::{
     ExportChannels, ExportFormat, Lame, Mp3Bitrate, OfflineRender, WavDepth, export, import,
 };
-use macos_platform::MacCodecs;
 use platform_interfaces::FlacDepth;
 use project_model::{Clip, Session, Source, State};
 use project_storage::Bundle;
 use signal_graph::Config;
 use wav_files::WavReader;
+
+use crate::platform::SystemCodecs;
 
 /// The largest block the engine processes, in frames.
 pub const MAX_BLOCK: usize = 1024;
@@ -54,7 +55,7 @@ pub fn import_files(
             file,
             &bundle.audio_dir(),
             bundle.sample_rate(),
-            &MacCodecs::new(),
+            &SystemCodecs::new(),
         )
         .with_context(|| format!("importing {}", file.display()))?;
         let name = file.file_stem().map_or_else(
@@ -232,7 +233,7 @@ pub fn export_state(
         },
         rate,
         path,
-        &MacCodecs::new(),
+        &SystemCodecs::new(),
         lame,
     )
     .with_context(|| format!("exporting {}", path.display()))?;

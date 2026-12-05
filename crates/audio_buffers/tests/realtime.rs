@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use audio_buffers::{Block, BlockPool, Layout, queue};
+use audio_buffers::{Block, BlockPool, Layout, SampleRing, queue};
 use realtime_guard::{GuardAllocator, assert_realtime};
 
 #[global_allocator]
@@ -94,4 +94,17 @@ fn test_retiring_blocks_frees_them_off_the_realtime_thread() -> Result<(), Box<d
     // The non-real-time side drops what it receives.
     assert_eq!(collector.drain().count(), 1);
     Ok(())
+}
+
+#[test]
+fn test_ring_push_pop_do_not_allocate() {
+    let ring = SampleRing::new(4);
+    let mut out = [0.0; 4];
+    let counts = assert_realtime(|| {
+        let pushed = ring.push(&[1.0, 2.0, 3.0]);
+        let popped = ring.pop(&mut out);
+        (pushed, popped, ring.len(), ring.is_empty())
+    });
+    assert_eq!(counts, (3, 3, 0, true));
+    assert_eq!(out, [1.0, 2.0, 3.0, 0.0]);
 }

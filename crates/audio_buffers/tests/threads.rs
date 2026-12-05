@@ -6,9 +6,10 @@
 
 use std::error::Error;
 use std::hint::spin_loop;
+use std::sync::Arc;
 use std::thread;
 
-use audio_buffers::{Block, BlockPool, Layout, queue};
+use audio_buffers::{Block, BlockPool, Layout, SampleRing, queue};
 use realtime_guard::{GuardAllocator, assert_realtime};
 
 #[global_allocator]
@@ -109,4 +110,30 @@ fn test_blocks_round_trip_between_threads() -> Result<(), Box<dyn Error>> {
         Some(index) => Err(format!("block {index} arrived with the wrong contents").into()),
         None => Ok(()),
     }
+}
+
+#[test]
+fn test_ring_carries_every_sample_in_order_across_threads() -> Result<(), String> {
+    let ring = Arc::new(SampleRing::new(64));
+    let producer = Arc::clone(&ring);
+    let total = 200_000usize;
+    let thread = std::thread::spawn(move || {
+        let mut next = 0usize;
+        while next < total {
+            let chunk: Vec<f32> = (next..(next + 7).min(total)).map(|i| i as f32).collect();
+            next += producer.push(&chunk);
+        }
+    });
+    let mut expected = 0usize;
+    let mut out = [0.0; 5];
+    while expected < total {
+        let n = ring.pop(&mut out);
+        for &sample in &out[..n] {
+            if sample != expected as f32 {
+                return Err(format!("got {sample}, expected {expected}"));
+            }
+            expected += 1;
+        }
+    }
+    thread.join().map_err(|_| "producer panicked".to_owned())
 }
