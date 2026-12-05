@@ -107,6 +107,7 @@ The principles every crate and module follows are in [Design Principles](princip
 - [Patents](patents.md)
   - [Patent policy](patents.md#patent-policy)
 - [Platform Integration](platform.md)
+  - [Supported systems](platform.md#supported-systems)
   - [Compressed audio codecs](platform.md#compressed-audio-codecs)
   - [Folders](platform.md#folders)
   - [Audio device I/O](platform.md#audio-device-io)

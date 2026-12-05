@@ -7,9 +7,10 @@ Debussy is licensed under `MIT OR Apache-2.0` ([ADR-0001](../adrs/0001-debussy-i
 
 ## Dependency licences
 
-Every dependency, direct or transitive, built for an Apple target must carry a licence on the
+Every dependency, direct or transitive, built for a supported target must carry a licence on the
 allowlist in `deny.toml`. `cargo deny check` enforces this in CI, over the dependency graph of
-`aarch64-apple-darwin` and `x86_64-apple-darwin` only ([ADR-0050](../adrs/0050-cpal-is-added-and-dependency-audits-cover-apple.md)).
+`aarch64-apple-darwin`, `x86_64-apple-darwin` and `x86_64-pc-windows-msvc` only
+([ADR-0190](../adrs/0190-bsl-1-0-is-accepted-and-dependency-audits-cover.md)).
 
 An advisory may be ignored only by its ID, with its reason, in `deny.toml`, after human review.
 The ignored IDs are RUSTSEC-2024-0436 (`paste`) and RUSTSEC-2026-0192 (`ttf-parser`), both under

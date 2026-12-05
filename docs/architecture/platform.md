@@ -1,14 +1,23 @@
 # Platform Integration
 
+## Supported systems
+
+Debussy supports macOS on Apple silicon, and Windows on x86-64 from Windows 10 version 22H2 (build
+19045) on; no feature may require a newer Windows. Windows audio goes through WASAPI, for playback
+and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-supports-windows-10-22h2-and-later-on-x86.md)).
+
+Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
+below where the two differ (see `docs/architecture/crates.md` "Dependency rules").
+
 ## Compressed audio codecs
 
-MP3 decoding, and AAC and FLAC encoding and decoding, must go through Apple's AudioToolbox
-framework, from inside the macOS platform crate. No crate implementing these codecs may be added.
-MP3 is encoded by a host-installed `lame`, not AudioToolbox ([MP3 export](import-export.md#mp3-export))
+On macOS, MP3 decoding, and AAC and FLAC encoding and decoding, must go through Apple's
+AudioToolbox framework, from inside `macos_platform`. On either system, no crate implementing these
+codecs may be added. MP3 is encoded by a host-installed `lame`, not AudioToolbox ([MP3 export](import-export.md#mp3-export))
 ([ADR-0024](../adrs/0024-compressed-codecs-go-through-audiotoolbox-and-mp3.md), [ADR-0129](../adrs/0129-mp3-export-runs-a-host-installed-lame-as-a.md)).
 
-The codecs call AudioToolbox's `ExtAudioFile` through the `objc2-audio-toolbox` bindings, decoding
-in the application process and never on the real-time thread. A decoded file is untrusted: one
+The macOS codecs call AudioToolbox's `ExtAudioFile` through the `objc2-audio-toolbox` bindings,
+decoding in the application process and never on the real-time thread. A decoded file is untrusted: one
 whose format is not MP3, AAC or FLAC, or that reports more than 2 channels, a sample rate outside
 8–384 kHz or more than 24 hours, is refused, and a decode that runs past 24 hours stops with an
 error. Every AudioToolbox status is checked ([ADR-0051](../adrs/0051-audiotoolbox-codecs-use-objc2-bindings-unsafe.md)).
@@ -22,18 +31,20 @@ macOS folder. ([ADR-0098](../adrs/0098-projects-live-in-music-debussy-and-open-l
 ## Audio device I/O
 
 Audio devices are opened, enumerated and streamed through `cpal`, used only inside the platform
-crate and only behind Debussy's own audio I/O interface. No other crate may depend on `cpal` ([ADR-0009](../adrs/0009-audio-device-i-o-uses-cpal-behind-our-own.md)).
+crates and only behind Debussy's own audio I/O interface. No other crate may depend on `cpal` ([ADR-0009](../adrs/0009-audio-device-i-o-uses-cpal-behind-our-own.md)).
+Each platform crate has its own `cpal` code; the ring below is the only device code they share, and
+it belongs in `audio_buffers` ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
 
-A duplex stream is a `cpal` input stream and output stream on the same device. The input callback
-pushes samples into a lock-free ring of 4 buffers; the output callback takes one buffer's worth
+On macOS, a duplex stream is a `cpal` input stream and output stream on the same device. The input
+callback pushes samples into a lock-free ring of 4 buffers; the output callback takes one buffer's worth
 (silence for any shortfall) and runs the audio callback with both. The input latency reported
 includes the frames waiting in the ring ([ADR-0052](../adrs/0052-a-duplex-stream-is-two-cpal-streams-joined-by-a.md)).
 
 ## MIDI devices
 
-MIDI endpoints are listed, followed and opened through CoreMIDI, used only inside the platform
-crate through `objc2-core-midi`, and only behind `platform_interfaces`' MIDI device interface. The
-process has one CoreMIDI client, never disposed, made on a thread of its own that runs a
+On macOS, MIDI endpoints are listed, followed and opened through CoreMIDI, used only inside
+`macos_platform` through `objc2-core-midi`, and only behind `platform_interfaces`' MIDI device
+interface. The process has one CoreMIDI client, never disposed, made on a thread of its own that runs a
 `CFRunLoop` for its setup notifications. Its ports use the Universal MIDI Packet MIDI 1.0
 protocol. An endpoint is identified by its CoreMIDI unique ID. An open input reconnects by itself
 when its endpoint returns, and reports a stopped stream while it is gone; an output looks its
