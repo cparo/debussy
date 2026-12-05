@@ -23,7 +23,7 @@ use disk_streaming::{
     WavClipAudio,
 };
 use engine_bridge::{ClickSound, track_renderers};
-use import_export::{Lame, import, import_sample, safe_stem, unique_names};
+use import_export::{Lame, import, import_sample, name_key, safe_stem, unique_names};
 use midi::{LIVE_QUEUE_CAPACITY, LiveInput, OutProducer};
 use platform_interfaces::{MidiDevices, MidiDirection, MidiEndpointId, MidiInput};
 use project_model::{MAX_ZONES, Session, Source, State, TrackId};
@@ -194,7 +194,7 @@ impl AppServices {
 }
 
 /// New file names in `dir` for each of `tracks`' takes: `<track name> <n>[ L| R].wav`, none
-/// existing and none repeated across the tracks.
+/// existing and none repeated across the tracks, not even with other case.
 fn take_names(dir: &std::path::Path, tracks: &[(String, usize)]) -> Vec<Vec<String>> {
     let mut chosen: Vec<Vec<String>> = Vec::with_capacity(tracks.len());
     for (name, channels) in tracks {
@@ -211,7 +211,7 @@ fn take_names(dir: &std::path::Path, tracks: &[(String, usize)]) -> Vec<Vec<Stri
             .find(|names| {
                 !names
                     .iter()
-                    .any(|n| chosen.iter().flatten().any(|c| c == n))
+                    .any(|n| chosen.iter().flatten().any(|c| name_key(c) == name_key(n)))
             })
             .unwrap_or_default();
         chosen.push(names);
@@ -941,6 +941,24 @@ mod tests {
             }
             result => result,
         }
+    }
+
+    #[test]
+    fn test_take_names_differ_by_more_than_case() -> Result<(), Box<dyn Error>> {
+        let dir = std::env::temp_dir().join(format!("debussy-takes-{}", std::process::id()));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        std::fs::create_dir_all(&dir)?;
+        let tracks = ["Vox", "vox", "VOX", "Weiß", "WEISS"].map(|name| (name.to_owned(), 2));
+        let names = take_names(&dir, &tracks);
+        // As the recorder makes them: each file must be new.
+        for name in names.iter().flatten() {
+            std::fs::File::create_new(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
+        }
+        assert_eq!(names.iter().flatten().count(), 10);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]

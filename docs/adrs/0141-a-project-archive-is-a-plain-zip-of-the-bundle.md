@@ -4,7 +4,7 @@
 - **Decided by:** Chris Paro
 - **Date:** 2026-11-14
 - **Issue:** #129
-- **Architecture:** [Project archives](../architecture/project.md#project-archives)
+- **Architecture:** [Project archives](../architecture/archives.md#project-archives)
 
 ## Context
 

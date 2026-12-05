@@ -271,7 +271,7 @@ pub trait Services {
     fn save(&mut self, session: &Session) -> Result<(), String>;
 
     /// Asks where to write a project archive through a save dialog, saves `session`, then writes
-    /// the project there as one file (`docs/architecture/project.md` "Project archives").
+    /// the project there as one file (`docs/architecture/archives.md` "Project archives").
     /// Returns the archive's file name; `None` if the user cancelled.
     ///
     /// # Errors

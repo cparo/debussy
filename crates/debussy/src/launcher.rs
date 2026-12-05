@@ -14,7 +14,7 @@ use import_export::Lame;
 use platform_interfaces::MidiDevices;
 use project_model::Session;
 use project_storage::{
-    ARCHIVE_SPACE_MARGIN, AppSettings, Bundle, Error as StorageError, unpack_archive,
+    ARCHIVE_SPACE_MARGIN, AppSettings, Bundle, Error as StorageError, delete_bundle, unpack_archive,
 };
 use signal_graph::Config;
 
@@ -119,7 +119,7 @@ impl AppLauncher {
 
     /// Unpacks the project archive at `path` into the projects folder, within its volume's free
     /// space less [`ARCHIVE_SPACE_MARGIN`], and opens the result; a bundle that then fails to
-    /// open is deleted (`docs/architecture/project.md` "Project archives").
+    /// open is deleted (`docs/architecture/archives.md` "Project archives").
     fn load_archive(&self, path: &Path) -> Result<Start> {
         let dir = self
             .projects_dir
@@ -135,7 +135,7 @@ impl AppLauncher {
             .and_then(|(bundle, session)| self.ready(bundle, session));
         if started.is_err() {
             // The bundle's lock was released with it; the unpacked copy is of no use.
-            let _ = fs::remove_dir_all(&unpacked);
+            let _ = delete_bundle(&unpacked);
         }
         started
     }
@@ -336,6 +336,48 @@ mod tests {
             message,
             "Cannot open Song because it is open in another process."
         );
+        Ok(())
+    }
+
+    /// Copies the directory `from` and all it holds to `to`.
+    fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let to = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy_dir(&entry.path(), &to)?;
+            } else {
+                std::fs::copy(entry.path(), &to)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Projects with audio and MIDI made on each system (see `project_storage`'s
+    /// `tests/portable.rs`), opened as the window opens them, up to starting the audio output.
+    #[test]
+    fn test_prepare_opens_projects_made_on_each_system() -> Result<()> {
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../project_storage/tests/fixtures");
+        for system in ["macos", "windows"] {
+            let made = fixtures.join(system);
+            let dir = temp_dir(&format!("made-on-{system}"))?;
+            let projects = dir.join("projects");
+            let mut launcher =
+                AppLauncher::new(dir.join("settings.json"), Some(projects.clone()), None);
+            let folder = dir.join("Song.debussy");
+            copy_dir(&made.join("Song.debussy"), &folder)?;
+            for (path, opened) in [
+                (folder.clone(), folder),
+                (made.join("Song.debussy.zip"), projects.join("Song.debussy")),
+            ] {
+                let started = launcher.prepare(&path, None);
+                assert!(started.is_ok(), "{}: {:?}", path.display(), started.err());
+                let cache = opened.join("cache").join("Grüße 1 L.wav.waveform");
+                assert!(cache.is_file(), "{} is missing", cache.display());
+            }
+        }
         Ok(())
     }
 

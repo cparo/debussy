@@ -28,7 +28,7 @@ pub fn projects_dir() -> Option<PathBuf> {
 }
 
 /// The free space, in bytes, for important use on the volume holding `dir`; `None` if it cannot
-/// be found. Unpacking a project archive is limited by it (`docs/architecture/project.md`
+/// be found. Unpacking a project archive is limited by it (`docs/architecture/archives.md`
 /// "Project archives").
 pub fn available_space(dir: &Path) -> Option<u64> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(dir.to_str()?));

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::files::Files;
 
 /// The settings format version this build writes. Version 1 files are read too, with the click
 /// preferences at their defaults (ADR-0083), version 1 and 2 files with the export preferences at
@@ -287,11 +288,12 @@ impl AppSettings {
         let mut temp = path.as_os_str().to_owned();
         temp.push(".tmp");
         let temp = PathBuf::from(temp);
-        let mut file = File::create(&temp).map_err(io)?;
+        let mut files = Files::new();
+        let mut file = files.create(&temp)?;
         file.write_all(&text).map_err(io)?;
         file.sync_all().map_err(io)?;
         drop(file);
-        fs::rename(&temp, path).map_err(io)
+        files.rename(&temp, path)
     }
 }
 

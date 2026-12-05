@@ -27,8 +27,8 @@ commands a Bash call would run (quoted text and heredoc bodies are not commands)
 `--self-test` cases run in CI ([ADR-0027](../adrs/0027-the-commit-guard-parses-shell-commands-with-python.md)).
 
 CI runs the same gate, and additionally builds and tests on both the MSRV and the pinned toolchain,
-on macOS and on Windows, and runs `cargo deny check`. A crate whose tests cannot pass on Windows yet
-is excluded there by name, in `.github/workflows/ci.yml`, with the issue that will include it.
+on macOS and on Windows, and runs `cargo deny check`. A test that cannot pass on Windows yet is
+ignored there, with the issue that will include it.
 
 `.gitattributes` checks text out with LF line endings on every system; a new kind of binary file
 needs a line there.

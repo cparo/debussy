@@ -1,5 +1,5 @@
 //! Project archives: a bundle written as one zip file and unpacked again
-//! (`docs/architecture/project.md` "Project archives", ADR-0140, ADR-0141).
+//! (`docs/architecture/archives.md` "Project archives", ADR-0140, ADR-0141).
 //!
 //! An archive is untrusted input when opened: every entry is checked against the bundle layout
 //! before anything is written, and the bytes written are counted rather than taken from the
@@ -16,7 +16,8 @@ use zip::{CompressionMethod, DateTime, ZIP64_BYTES_THR, ZipArchive, ZipWriter};
 
 use crate::bundle::{AUDIO_DIR, CACHE_DIR, MAX_FILE_BYTES, PROJECT_FILE, VERSIONS_DIR, civil};
 use crate::error::Error;
-use crate::validate::{MAX_NAME_BYTES, is_plain_file_name};
+use crate::files::Files;
+use crate::names::{MAX_FILE_NAME_BYTES, case_clashes, case_key, cleaned, is_plain_file_name};
 
 /// The end of an archive's file name: `<name>.debussy.zip`.
 pub const ARCHIVE_SUFFIX: &str = ".debussy.zip";
@@ -42,8 +43,8 @@ const MAX_NAME_TRIES: u32 = 10_000;
 ///
 /// # Errors
 ///
-/// [`Error::Invalid`] if `bundle` is not named `<name>.debussy`, [`Error::Io`],
-/// [`Error::Archive`].
+/// [`Error::Invalid`] if `bundle` is not named `<name>.debussy`, or holds two files whose names
+/// differ only by case, which no archive may; [`Error::Io`], [`Error::Archive`].
 pub fn write_archive(bundle: &Path, dest: &Path) -> Result<(), Error> {
     let top = bundle
         .file_name()
@@ -56,25 +57,19 @@ pub fn write_archive(bundle: &Path, dest: &Path) -> Result<(), Error> {
     let mut temp = dest.as_os_str().to_owned();
     temp.push(".tmp");
     let temp = PathBuf::from(temp);
-    let result = write_entries(bundle, top, &temp).and_then(|()| {
-        fs::rename(&temp, dest).map_err(|source| Error::Io {
-            path: dest.to_owned(),
-            source,
-        })
-    });
+    let mut files = Files::new();
+    let result =
+        write_entries(bundle, top, &temp, &mut files).and_then(|()| files.rename(&temp, dest));
     if result.is_err() {
         // The temporary file may not exist; nothing more can be done if removal fails.
-        let _ = fs::remove_file(&temp);
+        let _ = files.remove(&temp);
     }
     result
 }
 
 /// Writes the archive of `bundle`, whose directory is named `top`, to `path` and syncs it.
-fn write_entries(bundle: &Path, top: &str, path: &Path) -> Result<(), Error> {
-    let file = File::create(path).map_err(|source| Error::Io {
-        path: path.to_owned(),
-        source,
-    })?;
+fn write_entries(bundle: &Path, top: &str, path: &Path, files: &mut Files) -> Result<(), Error> {
+    let file = files.create(path)?;
     let mut zip = ZipWriter::new(BufWriter::new(file));
     let dir = SimpleFileOptions::default()
         .unix_permissions(0o755)
@@ -185,7 +180,20 @@ fn plain_files(dir: &Path, extension: &str) -> Result<Vec<String>, Error> {
         }
     }
     names.sort();
+    refuse_case_clashes(dir, &names)?;
     Ok(names)
+}
+
+/// Refuses to archive `names`, files in `dir`, if any differ only by case: opening the archive
+/// would be refused.
+fn refuse_case_clashes(dir: &Path, names: &[String]) -> Result<(), Error> {
+    match case_clashes(names.iter().map(String::as_str)).first() {
+        Some((a, b)) => Err(Error::Invalid {
+            path: dir.to_owned(),
+            reason: format!("the file names {a:?} and {b:?} differ only by case"),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Where an accepted archive entry goes inside the bundle.
@@ -198,10 +206,11 @@ enum Entry {
 }
 
 /// Unpacks the archive at `archive` into `projects_dir` and returns the new bundle's path: the
-/// archive's `<name>.debussy`, or the first free `<name> <n>.debussy`. The archive is checked
-/// as untrusted input (`docs/architecture/project.md` "Project archives"), and at most
-/// `max_bytes` are written; any failure leaves nothing behind. The bundle is not opened: the
-/// caller opens it, which applies the usual load checks.
+/// archive's `<name>.debussy`, its name changed where Windows would refuse it, or the first free
+/// `<name> <n>.debussy`. The archive is checked as untrusted input
+/// (`docs/architecture/archives.md` "Project archives"), and at most `max_bytes` are written; any
+/// failure leaves nothing behind. The bundle is not opened: the caller opens it, which applies the
+/// usual load checks.
 ///
 /// # Errors
 ///
@@ -225,6 +234,7 @@ pub fn unpack_archive(
         });
     }
     let (top, entries) = plan(&mut zip, archive)?;
+    let top = cleaned(&top);
     let Some(stem) = bundle_stem(&top) else {
         return Err(refuse(archive, "no project inside"));
     };
@@ -297,8 +307,11 @@ fn plan<R: Read + Seek>(
             Some(_) => {}
             None => top = Some(entry_top),
         }
-        if !seen.insert(name.trim_end_matches('/').to_owned()) {
-            return Err(refuse(archive, &format!("{name:?} appears twice")));
+        if !seen.insert(case_key(name.trim_end_matches('/'))) {
+            return Err(refuse(
+                archive,
+                &format!("{name:?} appears twice, or differs from another name only by case"),
+            ));
         }
         if let Entry::File { path, json } = &entry {
             has_project |= path == PROJECT_FILE;
@@ -355,11 +368,16 @@ fn classify(name: &str, is_dir: bool) -> Option<(String, Entry)> {
     Some((top.to_owned(), entry))
 }
 
-/// The name before `.debussy` of a bundle directory named `name`, if `name` is a plain name of
-/// that form within the name length limit.
+/// The name before `.debussy` of a bundle directory named `name`, if `name` is one name of that
+/// form, not hidden, and within the length limit. Windows may refuse it: `cleaned` gives one it
+/// accepts.
 fn bundle_stem(name: &str) -> Option<&str> {
     let stem = name.strip_suffix(BUNDLE_SUFFIX)?;
-    (!stem.is_empty() && name.len() <= MAX_NAME_BYTES && is_plain_file_name(name)).then_some(stem)
+    (!stem.is_empty()
+        && name.len() <= MAX_FILE_NAME_BYTES
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':', '\0']))
+    .then_some(stem)
 }
 
 /// The byte limits on one entry being unpacked.
@@ -462,10 +480,8 @@ impl Unpacking {
 
     /// Renames the directory to `dest`.
     fn finish(mut self, dest: &Path) -> Result<(), Error> {
-        fs::rename(&self.path, dest).map_err(|source| Error::Io {
-            path: dest.to_owned(),
-            source,
-        })?;
+        // A scanner reading a file just written would keep its directory from being renamed.
+        Files::new().rename(&self.path, dest)?;
         self.done = true;
         Ok(())
     }
@@ -475,7 +491,7 @@ impl Drop for Unpacking {
     fn drop(&mut self) {
         if !self.done {
             // Best effort: a leftover hidden directory is harmless, and Open does not list it.
-            let _ = fs::remove_dir_all(&self.path);
+            let _ = Files::new().remove_dir_all(&self.path);
         }
     }
 }

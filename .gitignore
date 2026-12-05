@@ -31,3 +31,4 @@ rustc-ice-*.txt
 
 # Debussy projects created while trying the app from the repository root.
 *.debussy/
+!/crates/project_storage/tests/fixtures/**/*.debussy/

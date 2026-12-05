@@ -38,6 +38,9 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 - Only the platform crates, `macos_platform` and `windows_platform`, may contain platform-specific
   code or depend on `cpal`. Only `macos_platform` may depend on Apple frameworks, and only
   `windows_platform` on the `windows` crate.
+- The one exception is `project_storage`'s `files` module, which may ask `cfg!(windows)` whether a
+  directory can be synced and which errors mean that another program holds a file. It uses `std`
+  alone ([ADR-0193](../adrs/0193-saving-on-windows-syncs-files-but-not-folders-and.md)).
 - The platform crates must not depend on each other, and no type of `cpal` or of a system's
   bindings may cross their interfaces. Device code they share belongs in `audio_buffers`, and is
   limited to the sample ring ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
