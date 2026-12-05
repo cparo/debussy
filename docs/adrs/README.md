@@ -242,4 +242,10 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0216](0216-a-folder-without-project-json-is-left-alone-and.md) | A folder without project.json is left alone and nothing is saved inside a project | Accepted | [Choosing a project](../architecture/startup.md#choosing-a-project) |
 | [ADR-0217](0217-debussy-leaves-the-console-for-its-window-and.md) | Debussy leaves the console for its window and shows startup errors only to a user | Accepted | [Printed messages and startup errors](../architecture/startup.md#printed-messages-and-startup-errors) |
 | [ADR-0218](0218-file-dialogs-on-windows-belong-to-the-window.md) | File dialogs on Windows belong to the window | Accepted | [Choosing a project](../architecture/startup.md#choosing-a-project) |
+| [ADR-0219](0219-debussy-exe-gets-its-icon-and-version-details-from.md) | debussy.exe gets its icon and version details from its build script | Accepted | [Windows program](../architecture/platform.md#windows-program) |
+| [ADR-0220](0220-the-windows-icon-is-the-logo-in-orange-on-a-dark.md) | The Windows icon is the logo in orange on a dark tile | Accepted | [Windows program](../architecture/platform.md#windows-program) |
+| [ADR-0221](0221-the-visual-c-runtime-is-linked-into-windows.md) | The Visual C++ runtime is linked into Windows programs | Accepted | [Windows program](../architecture/platform.md#windows-program) |
+| [ADR-0222](0222-the-windows-zip-is-made-with-windows-own-tar.md) | The Windows zip is made with Windows' own tar | Accepted | [Releases](../architecture/platform.md#releases) |
+| [ADR-0223](0223-one-job-publishes-a-release-once-both-systems-zips.md) | One job publishes a release once both systems' zips are built | Accepted | [Releases](../architecture/platform.md#releases) |
+| [ADR-0224](0224-the-windows-zip-holds-one-folder-and-is-run-in-ci.md) | The Windows zip holds one folder and is run in CI, and unfinished notes stop a release | Accepted | [Releases](../architecture/platform.md#releases) |
 

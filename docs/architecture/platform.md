@@ -173,31 +173,62 @@ binary and `crates/macos_platform/bundle/Info.plist`, with the licence notices i
 `com.apple.package` and `public.composite-content`, and claims it as the type's owner and editor
 ([ADR-0131](../adrs/0131-debussy-ships-as-a-debussy-app-bundle-that.md)).
 
+## Windows program
+
+Debussy ships for Windows as one program, `debussy.exe`, for x86-64, in a folder with the licence
+notices (see [Releases](#releases)). It is not signed and has no installer.
+
+Its icon and its version details are written by `debussy`'s `build.rs` as a resource file, with the
+standard library only, and given to the linker for the program alone. `build.rs` goes by the target, and
+does nothing for another. The version is the workspace's
+([ADR-0219](../adrs/0219-debussy-exe-gets-its-icon-and-version-details-from.md)).
+
+The icon is `crates/debussy/windows/debussy.ico`, made from the logo, `debussy.svg`. The `README.md`
+beside it says how, and a changed logo needs a new icon
+([ADR-0220](../adrs/0220-the-windows-icon-is-the-logo-in-orange-on-a-dark.md)).
+
+Programs for Windows have the Visual C++ runtime linked in, set by `.cargo/config.toml`; a `RUSTFLAGS`
+variable replaces that setting and must not be set. `debussy.exe` may be linked only to libraries that
+every supported Windows has, which leaves out Media Foundation's and `avrt.dll`
+([ADR-0221](../adrs/0221-the-visual-c-runtime-is-linked-into-windows.md)).
+
 ## Releases
 
-A release is a `vX.Y.Z` git tag and a GitHub Release carrying the [app bundle](#app-bundle), zipped
-as `Debussy-<version>-macos-arm64.zip`, with the third-party licence notices inside the bundle.
-Release builds are signed ad hoc only: not with a Developer ID and not notarized
-([ADR-0138](../adrs/0138-the-first-release-is-an-unsigned-github-build.md)).
+A release is a `vX.Y.Z` git tag and a GitHub Release with one zip for each system: the
+[app bundle](#app-bundle) as `Debussy-<version>-macos-arm64.zip`, and the
+[Windows program](#windows-program) as `Debussy-<version>-windows-x86_64.zip`. Both hold the
+third-party licence notices. The macOS build is signed ad hoc only, not with a Developer ID and not
+notarized ([ADR-0138](../adrs/0138-the-first-release-is-an-unsigned-github-build.md)), and the Windows
+build is not signed.
 
 - **Version:** the release version is `version` in the root `Cargo.toml`'s `[workspace.package]`;
   every crate sets `version.workspace = true`, and `cargo xtask check` reports a crate whose
   version differs.
-- **Notices:** `Contents/Resources/THIRD-PARTY-NOTICES.txt` covers every crate reached from
-  `debussy` along normal (not build or dev) dependency edges for `aarch64-apple-darwin`, sorted
-  by name and version. Each entry is a header (name, version, licence expression) followed by the
-  verbatim contents of the crate's files named `LICENSE*`, `LICENCE*`, `COPYING*`, `NOTICE*` or
-  `COPYRIGHT*` and its `license-file`. A crate with none gets the standard text of a licence its
-  expression offers: MIT with its authors as copyright holders, else Apache-2.0. A crate with
-  neither fails the bundle unless `OVERRIDES` in `crates/xtask/src/notices.rs` gives the reason
-  it needs no text. Debussy's `LICENSE-MIT` and `LICENSE-APACHE` sit beside it.
-- **Zip:** `cargo xtask bundle --zip` writes `target/release/Debussy-<version>-macos-arm64.zip`
-  with `ditto -c -k --sequesterRsrc --keepParent`, and fails on a host that is not Apple silicon.
-- **Publishing:** `.github/workflows/release.yml` runs on a pushed `v*` tag. It fails unless the
-  tag is `v` followed by the workspace version and `docs/releases/<tag>.md` exists, then runs the
-  workspace tests, builds the zip, and creates the GitHub Release titled `Debussy <tag>` with the
-  zip attached and that file as its notes. Only that job has `contents: write`
-  ([ADR-0142](../adrs/0142-release-notices-are-generated-in-xtask-and.md)).
+- **Notices:** `THIRD-PARTY-NOTICES.txt` covers every crate reached from `debussy` along normal (not
+  build or dev) dependency edges for the target being released, `aarch64-apple-darwin` or
+  `x86_64-pc-windows-msvc`, sorted by name and version. Each entry is a header (name, version, licence
+  expression) followed by the verbatim contents of the crate's files named `LICENSE*`, `LICENCE*`,
+  `COPYING*`, `NOTICE*` or `COPYRIGHT*` and its `license-file`. A crate with none gets the standard text
+  of a licence its expression offers: MIT with its authors as copyright holders, else Apache-2.0, else
+  BSL-1.0. A crate with none of these fails the bundle unless `OVERRIDES` in
+  `crates/xtask/src/notices.rs` gives the reason it needs no text. Debussy's `LICENSE-MIT` and
+  `LICENSE-APACHE` sit beside it, in `Contents/Resources` of the app bundle or the Windows folder.
+- **Zip:** `cargo xtask bundle --zip` writes the zip for the system it runs on into `target/release`,
+  and fails on any processor but the one the name gives. On macOS it runs
+  `ditto -c -k --sequesterRsrc --keepParent`. On Windows it runs Windows' own `tar.exe`, by its full path,
+  on a folder named `Debussy`, which holds `debussy.exe`, the notices and the two licences and nothing
+  else ([ADR-0222](../adrs/0222-the-windows-zip-is-made-with-windows-own-tar.md)).
+- **Checking the Windows zip:** CI on every pull request, and the release workflow, run
+  `crates/debussy/windows/check_zip.ps1`, which unpacks the zip elsewhere and imports and exports a WAV
+  with the program in it
+  ([ADR-0224](../adrs/0224-the-windows-zip-holds-one-folder-and-is-run-in-ci.md)).
+- **Publishing:** `.github/workflows/release.yml` runs on a pushed `v*` tag. Its first job fails unless
+  the tag is `v` followed by the workspace version and `docs/releases/<tag>.md` exists and has no
+  `TO BE FILLED IN`. A job for each system then runs the workspace tests and builds the zip. One more job
+  needs both. It alone has `contents: write`, it checks out and runs nothing of the project, and it creates
+  the GitHub Release titled `Debussy <tag>` with both zips, each named in full, and that file as its notes
+  ([ADR-0142](../adrs/0142-release-notices-are-generated-in-xtask-and.md),
+  [ADR-0223](../adrs/0223-one-job-publishes-a-release-once-both-systems-zips.md)).
 
 ## Documents opened from the Finder
 

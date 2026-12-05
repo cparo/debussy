@@ -119,6 +119,7 @@ The principles every crate and module follows are in [Design Principles](princip
   - [MIDI devices](platform.md#midi-devices)
   - [Windows MIDI devices](platform.md#windows-midi-devices)
   - [App bundle](platform.md#app-bundle)
+  - [Windows program](platform.md#windows-program)
   - [Releases](platform.md#releases)
   - [Documents opened from the Finder](platform.md#documents-opened-from-the-finder)
 - [Design Principles](principles.md)
