@@ -4,6 +4,7 @@
 //! - `failure`: [`Failure`], the error of a Windows call.
 //! - `library`: a library of Windows' own, loaded when first used.
 //! - `counter`: the performance counter, the clock of audio and MIDI.
+//! - `device_properties`: which hardware an audio endpoint is part of (ADR-0206).
 //! - `thread_priority`: [`ProAudio`], an audio thread's priority (ADR-0203).
 //! - `media_foundation`: Media Foundation, loaded when first used, set to use only approved
 //!   components, and the attributes, buffers and samples that reading and writing share (ADR-0198).
@@ -14,6 +15,7 @@
 #![allow(unsafe_code)]
 
 mod counter;
+mod device_properties;
 mod failure;
 mod file_stream;
 mod library;
@@ -23,6 +25,7 @@ mod source_reader;
 mod thread_priority;
 
 pub(crate) use counter::performance_counter;
+pub(crate) use device_properties::container_id;
 pub(crate) use failure::Failure;
 pub(crate) use file_stream::FileStream;
 pub(crate) use media_foundation::available;

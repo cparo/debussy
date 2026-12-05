@@ -128,6 +128,8 @@ pub struct AudioOutput {
     parked: Option<Processor>,
     /// Whether to open the device's inputs: while a track is armed.
     input: bool,
+    /// Why the running stream has no inputs, if it should have and its device has some.
+    input_error: Option<String>,
 }
 
 impl AudioOutput {
@@ -150,6 +152,7 @@ impl AudioOutput {
             running: None,
             parked: Some(processor),
             input: false,
+            input_error: None,
         };
         let result = output
             .choose(preferred)
@@ -170,6 +173,13 @@ impl AudioOutput {
     /// The id of the device in use.
     pub fn current(&self) -> Option<&str> {
         self.running.as_ref().map(|r| r.device.as_str())
+    }
+
+    /// The id in `listed` of the device in use.
+    pub fn current_in(&self, listed: &[DeviceInfo]) -> Option<String> {
+        let current = self.current()?;
+        let found = self.devices.find_saved(listed, current);
+        Some(found.map_or(current, |d| &d.id.0).to_owned())
     }
 
     /// Moves the engine to the device with id `id`, which the user chose; on failure, back to the
@@ -210,7 +220,8 @@ impl AudioOutput {
     ///
     /// # Errors
     ///
-    /// As [`AudioOutput::switch`]; the setting is kept for the next device opened.
+    /// As [`AudioOutput::switch`], or if only the inputs could not be opened, with playback going on;
+    /// the setting is kept for the next device opened.
     pub fn set_input(&mut self, input: bool) -> Result<()> {
         if self.input == input {
             return Ok(());
@@ -220,10 +231,18 @@ impl AudioOutput {
             .running
             .as_ref()
             .map(|r| (r.device.clone(), r.as_default));
-        match current {
-            Some((id, as_default)) => self.reopen(&id, as_default),
+        if let Some((id, as_default)) = current {
+            self.reopen(&id, as_default)?;
+        }
+        match self.take_input_error() {
+            Some(message) => Err(anyhow!(message)),
             None => Ok(()),
         }
+    }
+
+    /// Why the running stream has no inputs although it was to have them, once.
+    pub fn take_input_error(&mut self) -> Option<String> {
+        self.input_error.take()
     }
 
     /// The input channels open on the running stream; 0 when output only.
@@ -259,11 +278,10 @@ impl AudioOutput {
     fn choose(&self, preferred: Option<&str>) -> Result<(String, bool)> {
         let devices = self.devices.devices()?;
         if let Some(id) = preferred
-            && devices
-                .iter()
-                .any(|d| d.id.0 == id && d.output_channels > 0)
+            && let Some(device) = self.devices.find_saved(&devices, id)
+            && device.output_channels > 0
         {
-            return Ok((id.to_owned(), false));
+            return Ok((device.id.0.clone(), false));
         }
         devices
             .into_iter()
@@ -294,13 +312,16 @@ impl AudioOutput {
         }
     }
 
-    /// Opens device `id` with the parked processor: `as_default`, or because the user chose it.
+    /// Opens device `id` with the parked processor: `as_default`, or because the user chose it. If
+    /// its inputs alone cannot be opened, it plays without them and [`AudioOutput::input_error`]
+    /// says why.
     fn open(&mut self, id: &str, as_default: bool) -> Result<()> {
+        self.input_error = None;
+        let devices = self.devices.devices()?;
         let device = self
             .devices
-            .devices()?
-            .into_iter()
-            .find(|d| d.id.0 == id && d.output_channels > 0)
+            .find_saved(&devices, id)
+            .filter(|d| d.output_channels > 0)
             .ok_or_else(|| anyhow!("that audio device is gone"))?;
         if !device.sample_rates.contains(&self.sample_rate) {
             bail!(
@@ -312,6 +333,34 @@ impl AudioOutput {
         if self.parked.is_none() {
             bail!("the engine is not available");
         }
+        let inputs = if self.input {
+            // The engine reads at most this many; MAX_INPUTS is 64, so it fits.
+            device.input_channels.min(MAX_INPUTS as u16)
+        } else {
+            0
+        };
+        let error = match self.open_stream(device, inputs, as_default) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        // Where the system keeps a device to a rate, its inputs are opened apart from its outputs,
+        // and can be refused alone.
+        if inputs > 0 && device.native_rate.is_some() {
+            self.open_stream(device, 0, as_default)
+                .map_err(|e| anyhow!("opening {}: {e}", device.name))?;
+            self.input_error = Some(format!("{} cannot record: {error}", device.name));
+            return Ok(());
+        }
+        Err(anyhow!("opening {}: {error}", device.name))
+    }
+
+    /// Opens `device` with its first `input_channels` inputs, and hands it the parked processor.
+    fn open_stream(
+        &mut self,
+        device: &DeviceInfo,
+        input_channels: u16,
+        as_default: bool,
+    ) -> Result<()> {
         let buffer = device
             .buffer_near(PREFERRED_BUFFER, self.sample_rate)
             .min(MAX_BLOCK as u32);
@@ -319,12 +368,7 @@ impl AudioOutput {
             device: DeviceId(device.id.0.clone()),
             sample_rate: self.sample_rate,
             buffer_frames: buffer,
-            input_channels: if self.input {
-                // The engine reads at most this many; MAX_INPUTS is 64, so it fits.
-                device.input_channels.min(MAX_INPUTS as u16)
-            } else {
-                0
-            },
+            input_channels,
             output_channels: device.output_channels.min(2),
         };
         let (back_tx, back) = queue::channel(1)?;
@@ -341,34 +385,29 @@ impl AudioOutput {
             right: vec![0.0; buffer as usize],
             sample_rate: self.sample_rate,
         };
-        let opened = if as_default {
-            self.devices.open_default(&config, Box::new(callback))
+        let stream = if as_default {
+            self.devices.open_default(&config, Box::new(callback))?
         } else {
-            self.devices.open(&config, Box::new(callback))
+            self.devices.open(&config, Box::new(callback))?
         };
-        match opened {
-            Ok(stream) => {
-                // Hand the processor over now that the stream runs; the queue is empty.
-                if let Some(processor) = self.parked.take()
-                    && let Err(processor) = send.try_push(processor)
-                {
-                    self.parked = Some(processor);
-                }
-                self.running = Some(Running {
-                    stream,
-                    release,
-                    back,
-                    device: device.id.0,
-                    as_default,
-                    lost: None,
-                    reported: false,
-                    beats,
-                    last_beat: (0, Instant::now()),
-                });
-                Ok(())
-            }
-            Err(error) => Err(anyhow!("opening {}: {error}", device.name)),
+        // Hand the processor over now that the stream runs; the queue is empty.
+        if let Some(processor) = self.parked.take()
+            && let Err(processor) = send.try_push(processor)
+        {
+            self.parked = Some(processor);
         }
+        self.running = Some(Running {
+            stream,
+            release,
+            back,
+            device: device.id.0.clone(),
+            as_default,
+            lost: None,
+            reported: false,
+            beats,
+            last_beat: (0, Instant::now()),
+        });
+        Ok(())
     }
 
     /// Whether the running stream has stopped with an error, such as its device unplugged.
@@ -551,11 +590,16 @@ mod tests {
         Ok(())
     }
 
-    /// Two devices of a system that mixes at 48 kHz in periods of 10 ms, and converts. Notes each
-    /// stream opened, and whether it was as the default.
+    /// Two devices of a system that mixes at 48 kHz in periods of 10 ms, and converts, each joined
+    /// with an input whose name follows a `+`. Notes each stream opened, and whether it was as the
+    /// default.
     #[derive(Clone, Default)]
     struct MixingDevices {
         opened: Arc<std::sync::Mutex<Vec<(StreamConfig, bool)>>>,
+        /// Whether the inputs are refused.
+        deaf: bool,
+        /// What joins the devices' names with their inputs'.
+        inputs: &'static str,
     }
 
     impl MixingDevices {
@@ -567,6 +611,9 @@ mod tests {
         ) -> Result<Box<dyn AudioStream>, platform_interfaces::Error> {
             if let Ok(mut opened) = self.opened.lock() {
                 opened.push((config.clone(), as_default));
+            }
+            if self.deaf && config.input_channels > 0 {
+                return Err(platform_interfaces::Error::NotAllowed("it is deaf".into()));
             }
             // Runs the callback, so that the processor is handed back.
             let fake = FakeDevices::new();
@@ -590,9 +637,9 @@ mod tests {
         fn devices(&self) -> Result<Vec<DeviceInfo>, platform_interfaces::Error> {
             Ok(["default", "other"]
                 .map(|name| DeviceInfo {
-                    id: DeviceId(name.into()),
+                    id: DeviceId(format!("{name}{}", self.inputs)),
                     name: name.into(),
-                    input_channels: 0,
+                    input_channels: if self.inputs.is_empty() { 0 } else { 2 },
                     output_channels: 2,
                     sample_rates: vec![44_100, 48_000, 96_000, 192_000],
                     native_rate: Some(48_000),
@@ -600,6 +647,11 @@ mod tests {
                     is_default: name == "default",
                 })
                 .into())
+        }
+
+        fn find_saved<'a>(&self, listed: &'a [DeviceInfo], saved: &str) -> Option<&'a DeviceInfo> {
+            let output = |id: &str| id.split('+').next().map(str::to_owned);
+            listed.iter().find(|d| output(&d.id.0) == output(saved))
         }
 
         fn open(
@@ -655,6 +707,55 @@ mod tests {
         // Chosen, even though it is the default.
         audio.switch("default").map_err(|e| e.to_string())?;
         assert_eq!(devices.last(), Some(("default".into(), 480, false)));
+        Ok(())
+    }
+
+    #[test]
+    fn test_playback_goes_on_when_only_the_inputs_are_refused() -> Result<(), Box<dyn Error>> {
+        let devices = MixingDevices {
+            deaf: true,
+            inputs: "+mic",
+            ..MixingDevices::default()
+        };
+        let (mut audio, started) =
+            AudioOutput::start(Box::new(devices.clone()), 48_000, processor()?, None);
+        started.map_err(|e| e.to_string())?;
+        let refused = audio.set_input(true).err().ok_or("inputs were opened")?;
+        assert_eq!(refused.to_string(), "default cannot record: it is deaf");
+        // Opened again without them, still as the default, and the engine runs on it.
+        assert_eq!(devices.last(), Some(("default+mic".into(), 480, true)));
+        assert_eq!(audio.input_channels(), 0);
+        assert!(audio.parked.is_none() && !audio.is_lost());
+        // The next device is asked for its inputs too, and the reason is given once.
+        audio.switch("other+mic").map_err(|e| e.to_string())?;
+        assert_eq!(audio.current(), Some("other+mic"));
+        assert!(audio.take_input_error().is_some_and(|m| m.contains("deaf")));
+        assert_eq!(audio.take_input_error(), None);
+        // Without a track armed there is nothing to refuse.
+        audio.set_input(false).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_a_device_saved_before_its_input_came_is_still_chosen() -> Result<(), Box<dyn Error>> {
+        let devices = MixingDevices {
+            inputs: "+mic",
+            ..MixingDevices::default()
+        };
+        let (audio, started) = AudioOutput::start(
+            Box::new(devices.clone()),
+            48_000,
+            processor()?,
+            Some("other"),
+        );
+        started.map_err(|e| e.to_string())?;
+        assert_eq!(devices.last(), Some(("other+mic".into(), 480, false)));
+        assert_eq!(audio.current(), Some("other+mic"));
+        let mut later = devices.clone();
+        later.inputs = "+line";
+        let listed = later.devices()?;
+        assert_eq!(audio.current_in(&listed).as_deref(), Some("other+line"));
+        assert_eq!(audio.current_in(&[]).as_deref(), Some("other+mic"));
         Ok(())
     }
 }

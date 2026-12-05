@@ -103,34 +103,93 @@ pub trait AudioCallback: Send + 'static {
     fn process(&mut self, buffers: Buffers<'_>);
 }
 
-/// Fills `output`, `channels` interleaved, from `callback` in blocks of at most `max_frames`, for a
-/// platform whose own buffers can be larger than the one it was opened with. Nothing is allocated.
-/// `host_nanos` is the host clock at the first frame; each block is given its own first frame's.
+/// Where [`fill_in_blocks`] gets each block's input from.
+pub struct BlockInput<'a> {
+    /// Input channels.
+    pub channels: usize,
+    /// Room for the largest block's input; blocks are kept small enough for it.
+    pub room: &'a mut [f32],
+    /// Fills a block's input, interleaved. Called once for each block, in order.
+    pub read: &'a mut dyn FnMut(&mut [f32]),
+}
+
+/// Fills `output`, `channels` interleaved, from `callback` in blocks of at most `max_frames`, each
+/// given its part of `input`, for a platform whose own buffers can be larger than the one it was
+/// opened with. Nothing is allocated. `host_nanos` is the host clock at the first frame; each block
+/// is given its own first frame's.
 pub fn fill_in_blocks(
     callback: &mut dyn AudioCallback,
+    mut input: Option<BlockInput<'_>>,
     output: &mut [f32],
     channels: usize,
     max_frames: usize,
     sample_rate: u32,
     host_nanos: u64,
 ) {
-    let (channels, max_frames) = (channels.max(1), max_frames.max(1));
+    let channels = channels.max(1);
+    let mut max_frames = max_frames.max(1);
+    if let Some(input) = &mut input {
+        input.channels = input.channels.max(1);
+        max_frames = max_frames.min(input.room.len() / input.channels).max(1);
+    }
     let (whole, rest) = output.split_at_mut(output.len() - output.len() % channels);
     rest.fill(0.0);
-    let mut done = 0_u64;
+    let mut done = 0_usize;
     for block in whole.chunks_mut(max_frames.saturating_mul(channels)) {
         let frames = block.len() / channels;
-        let offset = done.saturating_mul(1_000_000_000) / u64::from(sample_rate.max(1));
+        let (samples, input_channels) = match &mut input {
+            Some(input) => match input.room.get_mut(..frames * input.channels) {
+                Some(samples) => {
+                    (input.read)(samples);
+                    (&*samples, input.channels)
+                }
+                None => (&[][..], 0),
+            },
+            None => (&[][..], 0),
+        };
         callback.process(Buffers {
-            input: &[],
+            input: samples,
             output: block,
-            input_channels: 0,
+            input_channels,
             output_channels: channels,
             frames,
-            host_nanos: host_nanos.saturating_add(offset),
+            host_nanos: nanos_at(host_nanos, done, sample_rate),
         });
-        done += frames as u64;
+        done += frames;
     }
+}
+
+/// Gives `input`, `channels` interleaved, to the callback of a stream without outputs, in blocks as
+/// [`fill_in_blocks`] does.
+pub fn take_in_blocks(
+    callback: &mut dyn AudioCallback,
+    input: &[f32],
+    channels: usize,
+    max_frames: usize,
+    sample_rate: u32,
+    host_nanos: u64,
+) {
+    let (channels, max_frames) = (channels.max(1), max_frames.max(1));
+    let whole = &input[..input.len() - input.len() % channels];
+    let mut done = 0_usize;
+    for block in whole.chunks(max_frames.saturating_mul(channels)) {
+        let frames = block.len() / channels;
+        callback.process(Buffers {
+            input: block,
+            output: &mut [],
+            input_channels: channels,
+            output_channels: 0,
+            frames,
+            host_nanos: nanos_at(host_nanos, done, sample_rate),
+        });
+        done += frames;
+    }
+}
+
+/// The host time `frames` after `host_nanos`.
+fn nanos_at(host_nanos: u64, frames: usize, sample_rate: u32) -> u64 {
+    let offset = (frames as u64).saturating_mul(1_000_000_000) / u64::from(sample_rate.max(1));
+    host_nanos.saturating_add(offset)
 }
 
 /// A running stream. Dropping it stops the stream and drops its callback off the real-time
@@ -154,11 +213,19 @@ pub trait AudioDevices: Send + Sync {
     /// [`Error::Platform`] if the platform cannot list them.
     fn devices(&self) -> Result<Vec<DeviceInfo>, Error>;
 
+    /// Which of `listed`, from [`AudioDevices::devices`], is the one once known by the identifier
+    /// `saved`. Where the platform joins an output with an input, one with the same output stands in
+    /// for a device whose input is no longer there.
+    fn find_saved<'a>(&self, listed: &'a [DeviceInfo], saved: &str) -> Option<&'a DeviceInfo> {
+        listed.iter().find(|device| device.id.0 == saved)
+    }
+
     /// Opens and starts a duplex stream that calls `callback` on the real-time thread.
     ///
     /// # Errors
     ///
-    /// [`Error::DeviceNotFound`], [`Error::UnsupportedConfig`], or [`Error::Platform`].
+    /// [`Error::DeviceNotFound`], [`Error::UnsupportedConfig`], [`Error::NotAllowed`], or
+    /// [`Error::Platform`].
     fn open(
         &self,
         config: &StreamConfig,

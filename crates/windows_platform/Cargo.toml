@@ -1,6 +1,6 @@
 [package]
 name = "windows_platform"
-description = "platform_interfaces for Windows: cpal audio output, Media Foundation codecs, and folders through the Windows Runtime; MIDI is not available yet."
+description = "platform_interfaces for Windows: cpal audio devices, Media Foundation codecs, and folders through the Windows Runtime; MIDI is not available yet."
 version.workspace = true
 publish = false
 edition.workspace = true
@@ -9,6 +9,7 @@ license.workspace = true
 
 # Only for the system this crate is for; elsewhere it is empty (docs/architecture/crates.md).
 [target.'cfg(target_os = "windows")'.dependencies]
+audio_buffers = { path = "../audio_buffers" }
 # Not its `realtime` feature, whose crate is MPL-2.0: `sys` sets the audio threads' priority
 # (ADR-0203).
 cpal = "0.18.2"
@@ -18,12 +19,16 @@ windows = { version = "0.62.2", features = [
     "Storage",
     "Storage_FileProperties",
     "Storage_Search",
+    "Win32_Devices_Properties",
+    "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 

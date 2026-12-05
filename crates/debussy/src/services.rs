@@ -605,9 +605,9 @@ impl Services for AppServices {
 
     fn devices(&mut self) -> (Vec<DeviceChoice>, Option<String>) {
         let rate = self.audio.sample_rate();
-        let choices = self
-            .audio
-            .devices()
+        let listed = self.audio.devices();
+        let current = self.audio.current_in(&listed);
+        let choices = listed
             .into_iter()
             .filter(|d| d.output_channels > 0)
             .map(|d| DeviceChoice {
@@ -616,7 +616,7 @@ impl Services for AppServices {
                 name: d.name,
             })
             .collect();
-        (choices, self.audio.current().map(str::to_owned))
+        (choices, current)
     }
 
     fn audio_error(&mut self) -> Option<String> {
@@ -903,7 +903,7 @@ impl Services for AppServices {
                 .save(&self.settings_path)
                 .map_err(|e| format!("the device is in use, but could not be remembered: {e}"))?;
         }
-        Ok(())
+        self.audio.take_input_error().map_or(Ok(()), Err)
     }
 
     fn set_device(&mut self, id: &str) -> Result<(), String> {
@@ -912,7 +912,8 @@ impl Services for AppServices {
         self.settings.device = Some(id.to_owned());
         self.settings
             .save(&self.settings_path)
-            .map_err(|e| format!("the device is in use, but could not be remembered: {e}"))
+            .map_err(|e| format!("the device is in use, but could not be remembered: {e}"))?;
+        self.audio.take_input_error().map_or(Ok(()), Err)
     }
 
     fn click_preferences(&mut self) -> ClickPreferences {

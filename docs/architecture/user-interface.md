@@ -243,7 +243,8 @@ One audio device is chosen for both input and output, from a list re-read each t
 dropdown opens. The choice is remembered in the application settings; at launch a remembered device
 that is gone falls back to the system default output. The device can be changed only while stopped
 or paused: the engine's real-time side is handed back from the old stream and handed to the new one
-without being rebuilt, and if the new device fails to open the old one is reopened. An audio device
+without being rebuilt, and if the new device fails to open the old one is reopened (on Windows, one whose inputs
+alone fail is [opened without them](platform.md#windows-audio-input)). An audio device
 that stops with an error pauses playback, holding the playhead, and is reported on the status line
 ([ADR-0059](../adrs/0059-the-window-imports-exports-and-picks-one-audio.md)). When its device has
 gone (the stream stopped with an error, or has not called back for 500 ms), the engine is rebuilt

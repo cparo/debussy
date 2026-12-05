@@ -36,6 +36,11 @@ impl SampleRing {
         self.len() == 0
     }
 
+    /// Samples that can be pushed now. Producer only: it can only grow until the next push.
+    pub fn room(&self) -> usize {
+        self.slots.len() - self.len()
+    }
+
     /// Pushes as many of `samples` as fit, returning how many. Producer only.
     pub fn push(&self, samples: &[f32]) -> usize {
         let written = self.written.load(Ordering::Relaxed);
@@ -62,6 +67,14 @@ impl SampleRing {
         self.read.store(read.wrapping_add(n), Ordering::Release);
         n
     }
+
+    /// Discards up to `count` waiting samples, returning how many. Consumer only.
+    pub fn skip(&self, count: usize) -> usize {
+        let n = count.min(self.len());
+        let read = self.read.load(Ordering::Relaxed);
+        self.read.store(read.wrapping_add(n), Ordering::Release);
+        n
+    }
 }
 
 #[cfg(test)]
@@ -82,5 +95,17 @@ mod tests {
         assert_eq!(&out[..4], &[3.0, 4.0, 5.0, 6.0]);
         assert_eq!(ring.pop(&mut out), 0);
         assert!(ring.is_empty());
+    }
+
+    #[test]
+    fn test_skip_discards_the_oldest_and_makes_room() {
+        let ring = SampleRing::new(4);
+        assert_eq!((ring.room(), ring.skip(3)), (4, 0));
+        ring.push(&[1.0, 2.0, 3.0]);
+        assert_eq!((ring.room(), ring.skip(2), ring.room()), (1, 2, 3));
+        let mut out = [0.0; 2];
+        assert_eq!(ring.pop(&mut out), 1);
+        assert_eq!(out[0], 3.0);
+        assert_eq!(ring.skip(5), 0);
     }
 }

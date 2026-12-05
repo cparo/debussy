@@ -1,7 +1,8 @@
-//! The one test that needs an audio device. It plays silence, and says on standard error, past the
-//! test runner's capture, what it found or that there was no device to run on.
+//! The tests that need an audio device. One plays silence. The other opens the inputs, so it is
+//! ignored unless asked for by name; it keeps and prints nothing of what it hears. Both say on
+//! standard error, past the test runner's capture, what they found or that there was no device.
 //!
-//! It is one test because `cpal` keeps an object that the first thread to list devices made.
+//! Only one runs at a time because `cpal` keeps an object that the first thread to list devices made.
 
 use std::error::Error as StdError;
 use std::io::Write;
@@ -121,11 +122,20 @@ fn test_devices_list_and_play() -> Result<(), Box<dyn StdError>> {
     };
     for info in &listed {
         say(&format!("found {info:?}"));
-        assert!(!info.id.0.is_empty() && info.output_channels > 0);
-        assert_eq!(info.input_channels, 0);
+        assert!(!info.id.0.is_empty());
+        assert!(info.output_channels > 0 || info.input_channels > 0);
         assert!(info.sample_rates.is_sorted_by(|a, b| a < b));
-        let native = info.native_rate.ok_or("no rate of its own")?;
-        assert!(info.sample_rates.contains(&native));
+        if let Some(native) = info.native_rate {
+            assert!(info.sample_rates.contains(&native));
+        } else {
+            assert_eq!(info.output_channels, 0, "an output without a rate");
+        }
+        let same = listed.iter().filter(|d| d.id == info.id);
+        assert_eq!(same.count(), 1, "listed twice");
+        // What an earlier version saved is the output alone.
+        let output = info.id.0.split('+').next().ok_or("no id")?;
+        let found = devices.find_saved(&listed, output).ok_or("not found")?;
+        assert!(found.id.0.starts_with(output));
     }
     assert!(listed.iter().filter(|d| d.is_default).count() <= 1);
     let unknown = StreamConfig {
@@ -155,4 +165,72 @@ fn test_devices_list_and_play() -> Result<(), Box<dyn StdError>> {
     play(device, native, false)?;
     play(device, native, true)?;
     play(device, other, false)
+}
+
+/// Records from `device` at `rate` for a second, and throws it away.
+fn record(device: &DeviceInfo, rate: u32) -> Result<(), Error> {
+    struct Discard(Arc<AtomicU64>);
+    impl AudioCallback for Discard {
+        fn process(&mut self, buffers: Buffers<'_>) {
+            buffers.output.fill(0.0);
+            if buffers.input.len() == buffers.frames * buffers.input_channels {
+                self.0.fetch_add(buffers.frames as u64, Ordering::Relaxed);
+            }
+        }
+    }
+    let config = StreamConfig {
+        device: device.id.clone(),
+        sample_rate: rate,
+        buffer_frames: device.buffer_near(128, rate),
+        input_channels: device.input_channels.min(64),
+        output_channels: device.output_channels.min(2),
+    };
+    let frames = Arc::new(AtomicU64::new(0));
+    let opened = Instant::now();
+    let callback = Box::new(Discard(Arc::clone(&frames)));
+    let mut stream = WindowsDevices::new().open(&config, callback)?;
+    let opening = opened.elapsed();
+    let first = stream.latency();
+    let mut sums = Vec::new();
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(10));
+        let latency = stream.latency();
+        sums.push(latency.input_frames + latency.output_frames);
+    }
+    say(&format!(
+        "{} at {rate} Hz: opened in {opening:?}; latency {} in and {} out, together from {:?} to \
+         {:?}; {} frames in a second",
+        device.name,
+        first.input_frames,
+        first.output_frames,
+        sums.iter().min(),
+        sums.iter().max(),
+        frames.load(Ordering::Relaxed),
+    ));
+    stream.take_error().map_or(Ok(()), Err)
+}
+
+#[test]
+#[ignore = "opens the inputs; run by hand, alone"]
+fn test_record_from_every_input() -> Result<(), Box<dyn StdError>> {
+    let listed = WindowsDevices::new().devices()?;
+    let inputs = listed
+        .iter()
+        .filter(|d| d.input_channels > 0 && d.output_channels > 0);
+    for device in inputs {
+        // Its latency must come out the same each time, though the streams start as they please.
+        for _ in 0..5 {
+            let refused = [44_100, 48_000, 88_200, 96_000, 192_000].map(|rate| {
+                let result = record(device, rate);
+                matches!(result, Err(Error::UnsupportedConfig(_))) || {
+                    if let Err(error) = &result {
+                        say(&format!("{} at {rate} Hz: {error}", device.name));
+                    }
+                    false
+                }
+            });
+            assert!(refused.contains(&false), "{} has no rate", device.name);
+        }
+    }
+    Ok(())
 }

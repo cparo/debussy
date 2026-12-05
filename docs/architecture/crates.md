@@ -7,7 +7,7 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 
 | Crate | Kind | Holds |
 |---|---|---|
-| `audio_buffers` | real-time core | Sample blocks, preallocated block pools, lock-free single-producer/single-consumer queues, and the sample ring the platform crates share |
+| `audio_buffers` | real-time core | Sample blocks, preallocated block pools, lock-free single-producer/single-consumer queues, the sample ring the platform crates share, and the capture ring that keeps input in line with playback |
 | `dsp` | real-time core | Resampling, FFT, dither, filter and oscillator primitives |
 | `modulation` | real-time core | Modulation sources as plain DSP primitives: the LFO, the ADSR envelope and tempo-sync arithmetic ([ADR-0118](../adrs/0118-modulation-sources-live-in-a-new-real-time-core.md)) |
 | `midi` | real-time core | MIDI 1.0 channel messages, fixed-capacity, frame-stamped event buffers, and the live-input queue and its stamping ([ADR-0143](../adrs/0143-event-ports-carry-midi-1-0-channel-messages.md)) |
@@ -24,7 +24,7 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 | `project_storage` | I/O | The project bundle: `project.json`, versions, migrations, crash-safe saving, cleanup |
 | `import_export` | I/O | Import (decode, resample, split into mono files) and export (render, dither, encode) |
 | `macos_platform` | platform | `platform_interfaces` for macOS: `cpal` devices, AudioToolbox codecs and CoreMIDI devices |
-| `windows_platform` | platform | `platform_interfaces` for Windows: `cpal` audio outputs, Media Foundation codecs, folders and free space; MIDI devices that report they are not available |
+| `windows_platform` | platform | `platform_interfaces` for Windows: `cpal` devices, Media Foundation codecs, folders and free space; MIDI devices that report they are not available |
 | `debussy_ui` | UI | The `iced` user interface |
 | `debussy` | binary | The application: wires the platform, engine, storage and UI together |
 | `realtime_guard` | test support | The real-time guard (see `docs/architecture/engine.md` "Real-time thread") |
@@ -44,6 +44,8 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 - The platform crates must not depend on each other, and no type of `cpal` or of a system's
   bindings may cross their interfaces. Device code they share belongs in `audio_buffers`, and is
   limited to the sample ring ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
+  `audio_buffers` also holds the capture ring built on it, which only `windows_platform` uses
+  ([ADR-0208](../adrs/0208-recorded-input-is-kept-in-line-by-counting-frames.md)).
 - Only `debussy` may depend on a platform crate: on each for its own target only, named in one
   module, `crates/debussy/src/platform.rs`, that picks by target ([ADR-0189](../adrs/0189-windows-code-lives-in-a-windows-platform-crate.md)).
 - On another system than its own, a platform crate is empty: its root and its tests carry
