@@ -248,4 +248,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0222](0222-the-windows-zip-is-made-with-windows-own-tar.md) | The Windows zip is made with Windows' own tar | Accepted | [Releases](../architecture/platform.md#releases) |
 | [ADR-0223](0223-one-job-publishes-a-release-once-both-systems-zips.md) | One job publishes a release once both systems' zips are built | Accepted | [Releases](../architecture/platform.md#releases) |
 | [ADR-0224](0224-the-windows-zip-holds-one-folder-and-is-run-in-ci.md) | The Windows zip holds one folder and is run in CI, and unfinished notes stop a release | Accepted | [Releases](../architecture/platform.md#releases) |
+| [ADR-0225](0225-a-deleted-version-is-not-recorded-so-one-whose.md) | A deleted version is not recorded, so one whose file stays held can come back | Accepted | [Saving](../architecture/project.md#saving) |
 
