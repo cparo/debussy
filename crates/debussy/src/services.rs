@@ -604,12 +604,14 @@ impl Services for AppServices {
     }
 
     fn devices(&mut self) -> (Vec<DeviceChoice>, Option<String>) {
+        let rate = self.audio.sample_rate();
         let choices = self
             .audio
             .devices()
             .into_iter()
             .filter(|d| d.output_channels > 0)
             .map(|d| DeviceChoice {
+                converts_to: d.converts_to(rate),
                 id: d.id.0,
                 name: d.name,
             })

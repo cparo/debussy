@@ -617,6 +617,9 @@ impl App {
         app.refresh_lanes();
         app.sync_click();
         app.recover_takes();
+        if app.status.is_none() {
+            app.status = app.conversion_notice();
+        }
         app
     }
 
@@ -1180,14 +1183,19 @@ impl App {
                     // Pause, holding the playhead; a take being recorded ends here.
                     let _ = self.engine.pause();
                     let mut notice = format!("Audio stopped: {error}. Paused");
+                    let mut converted = None;
                     if self.services.audio_lost() {
                         // Its device is gone: carry on with the remembered or default device.
                         self.recover_audio(None);
-                        if let Some(device) = self.current_device_name() {
-                            notice.push_str(&format!("; now using {device}"));
+                        if let Some(device) = self.current_device() {
+                            notice.push_str(&format!("; now using {}", device.name));
                         }
+                        converted = self.conversion_notice();
                     }
                     notice.push('.');
+                    if let Some(converted) = converted {
+                        notice.push_str(&format!(" {converted}"));
+                    }
                     self.status = Some(self.status.take().unwrap_or(notice));
                 }
             }
@@ -1543,6 +1551,9 @@ impl App {
                     self.report(result);
                     self.refresh_devices();
                     self.inputs = self.services.input_channels();
+                }
+                if self.status.is_none() {
+                    self.status = self.conversion_notice();
                 }
             }
         }
@@ -2260,13 +2271,10 @@ impl App {
         playing
     }
 
-    /// The name of the device in use, if any.
-    pub(crate) fn current_device_name(&self) -> Option<String> {
+    /// The device in use, if any.
+    pub(crate) fn current_device(&self) -> Option<&crate::services::DeviceChoice> {
         let (choices, current) = &self.devices;
-        choices
-            .iter()
-            .find(|c| Some(&c.id) == current.as_ref())
-            .map(|c| c.name.clone())
+        choices.iter().find(|c| Some(&c.id) == current.as_ref())
     }
 
     /// The audio devices present when last read, for the device dropdown.

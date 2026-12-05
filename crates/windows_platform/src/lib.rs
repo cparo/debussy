@@ -1,15 +1,16 @@
 //! `platform_interfaces` for Windows (`docs/architecture/platform.md`), the sibling of
 //! `macos_platform` (ADR-0189): where the app keeps its files ([`folders`]), the compressed
-//! codecs, and the audio and MIDI devices, which say they are not available until they are built
-//! (#239, #243). Nothing outside this crate sees a type of the `windows` crate or `cpal`.
+//! codecs, the audio outputs, and the MIDI devices, which say they are not available until they are
+//! built (#243). Nothing outside this crate sees a type of the `windows` crate or `cpal`.
 //!
 //! `unsafe` code is allowed only in a `sys` module, and only for the APIs ADR-0191 lists. Now
-//! that is Media Foundation; the Windows Runtime classes used here are safe to call.
+//! that is Media Foundation, thread priority and the performance counter; the Windows Runtime classes used here are safe to call.
 //!
 //! # Modules
 //!
+//! - `clock`: the host clock, which audio and MIDI share.
 //! - `codecs`: [`WindowsCodecs`], MP3, AAC and FLAC through Media Foundation.
-//! - `devices`: [`WindowsDevices`], which has no audio devices yet.
+//! - `devices`: [`WindowsDevices`], the audio outputs through `cpal` and WASAPI. Recording is #240.
 //! - [`documents`]: projects the system asks the app to open, of which Windows sends none.
 //! - [`folders`]: the projects folder, the settings file's path and a volume's free space.
 //! - `midi_devices`: [`WindowsMidi`], which cannot be made yet.
@@ -18,6 +19,7 @@
 #![cfg(target_os = "windows")]
 #![deny(unsafe_code)]
 
+mod clock;
 mod codecs;
 mod devices;
 pub mod documents;

@@ -89,6 +89,8 @@ pub(crate) fn describe(
         input_channels: inputs.iter().map(|r| r.channels).max().unwrap_or(0),
         output_channels: outputs.iter().map(|r| r.channels).max().unwrap_or(0),
         sample_rates,
+        // CoreAudio runs the device at the stream's rate.
+        native_rate: None,
         buffer_frames,
         is_default,
     }

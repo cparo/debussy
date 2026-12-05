@@ -33,6 +33,7 @@ pub use codec::{
 };
 pub use device::{
     AudioCallback, AudioDevices, AudioStream, Buffers, DeviceId, DeviceInfo, Latency, StreamConfig,
+    fill_in_blocks,
 };
 pub use error::Error;
 pub use midi::TimedMessage;

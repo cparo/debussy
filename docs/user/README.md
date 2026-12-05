@@ -32,8 +32,9 @@ target/release/debussy MySong.debussy
 A project that does not exist yet is created at 48 kHz; add `--rate 44100` (or 88200, 96000) to
 choose another rate.
 
-Playback uses the audio device chosen in the window (at first, the system's default output),
-which must support the project's rate.
+Playback uses the audio device chosen in the window (at first, the system's default output). On a
+Mac, the device must support the project's rate. On Windows it need not: Windows converts the sound,
+and Debussy says so.
 
 ## Importing audio
 

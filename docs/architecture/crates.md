@@ -24,7 +24,7 @@ RustDoc, not here ([ADR-0026](../adrs/0026-the-workspace-is-split-into-seventeen
 | `project_storage` | I/O | The project bundle: `project.json`, versions, migrations, crash-safe saving, cleanup |
 | `import_export` | I/O | Import (decode, resample, split into mono files) and export (render, dither, encode) |
 | `macos_platform` | platform | `platform_interfaces` for macOS: `cpal` devices, AudioToolbox codecs and CoreMIDI devices |
-| `windows_platform` | platform | `platform_interfaces` for Windows: Media Foundation codecs, folders and free space; audio and MIDI devices that report they are not available |
+| `windows_platform` | platform | `platform_interfaces` for Windows: `cpal` audio outputs, Media Foundation codecs, folders and free space; MIDI devices that report they are not available |
 | `debussy_ui` | UI | The `iced` user interface |
 | `debussy` | binary | The application: wires the platform, engine, storage and UI together |
 | `realtime_guard` | test support | The real-time guard (see `docs/architecture/engine.md` "Real-time thread") |

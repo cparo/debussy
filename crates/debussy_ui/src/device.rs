@@ -1,13 +1,30 @@
 //! Recovering from a lost audio device: the engine is rebuilt from the project and its
 //! real-time side handed to the device layer (`docs/architecture/user-interface.md` "Files and
-//! devices", ADR-0081).
+//! devices", ADR-0081). And saying when the system converts the project's rate for the device in use
+//! (ADR-0202).
 
 use audio_engine::Engine;
 use engine_bridge::Bridge;
 
 use crate::app::App;
 
+/// A sample rate for display, such as `44.1 kHz`.
+pub(crate) fn kilohertz(rate: u32) -> String {
+    format!("{} kHz", f64::from(rate) / 1000.0)
+}
+
 impl App {
+    /// What to say if the system converts the project's audio for the device in use.
+    pub(crate) fn conversion_notice(&self) -> Option<String> {
+        let device = self.current_device()?;
+        Some(format!(
+            "{} runs at {}: the system converts this project's {} for it.",
+            device.name,
+            kilohertz(device.converts_to?),
+            kilohertz(self.sample_rate())
+        ))
+    }
+
     /// Rebuilds the engine after its device was lost, keeping the playhead, mono listening, the
     /// click, the armed tracks and a recording pass in progress, and runs it on the device with `device`'s
     /// id, or with `None` on the remembered device if present, else the default output.

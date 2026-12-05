@@ -16,6 +16,7 @@ use project_model::{CurveId, Endpoint, NodeKind, SAMPLER_KIND, Side, TrackId, Tr
 use crate::app::{App, Message, NewNode, PaneRow, Renaming};
 use crate::click::{COUNT_IN_BARS, format_bpm};
 use crate::curve_lane::CurveLaneView;
+use crate::device::kilohertz;
 use crate::effect_display::{DisplayKind, display_area};
 use crate::icon::Icon;
 use crate::menu::{Entry, MENU_WIDTH, Menu, burger, dropdown, gap};
@@ -636,7 +637,8 @@ impl App {
         )
     }
 
-    /// The device menu: the devices present, the one in use ticked.
+    /// The device menu: the devices present, the one in use ticked, and under each that the system
+    /// converts the project's rate for, the rate it runs at.
     fn device_menu(&self) -> Vec<Entry> {
         let (choices, current) = &self.devices;
         if choices.is_empty() {
@@ -644,16 +646,20 @@ impl App {
         }
         choices
             .iter()
-            .map(|choice| {
+            .flat_map(|choice| {
                 let tick = if Some(&choice.id) == current.as_ref() {
                     "✓ "
                 } else {
                     "    "
                 };
-                Entry::item(
+                let device = Entry::item(
                     format!("{tick}{}", choice.name),
                     Some(Message::Device(choice.clone())),
-                )
+                );
+                let converted = choice.converts_to.map(|rate| {
+                    Entry::item(format!("      converted to {}", kilohertz(rate)), None)
+                });
+                std::iter::once(device).chain(converted)
             })
             .collect()
     }
@@ -1178,7 +1184,7 @@ impl App {
                 return (x, y);
             }
             Menu::Device => {
-                let items = self.devices.0.len().max(1) as f32;
+                let items = self.device_menu().len() as f32;
                 (
                     12.0,
                     size.height - BAR_HEIGHT - items * MENU_ITEM_HEIGHT - 12.0,

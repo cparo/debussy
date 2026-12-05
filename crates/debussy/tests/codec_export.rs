@@ -178,15 +178,20 @@ fn test_aac_export_converts_rates_the_encoder_does_not_take() -> Result<(), Box<
 }
 
 /// Windows N editions have no Media Foundation, and no program starts that is linked to a library
-/// that is missing. The name is in the program's import table if it is, and nowhere else, as
+/// that is missing. The scheduler for audio threads, `avrt.dll`, is loaded when used too. The name is in the program's import table if it is, and nowhere else, as
 /// `windows_platform` spells it in UTF-16.
 #[cfg(target_os = "windows")]
 #[test]
-fn test_the_program_starts_without_media_foundation() -> Result<(), Box<dyn Error>> {
+fn test_the_program_starts_without_the_libraries_it_loads() -> Result<(), Box<dyn Error>> {
     let program = std::fs::read(env!("CARGO_BIN_EXE_debussy"))?.to_ascii_lowercase();
     let has = |name: &[u8]| program.windows(name.len()).any(|w| w == name);
     assert!(has(b"kernel32.dll"), "not a Windows program");
-    for name in [&b"mfplat.dll"[..], b"mfreadwrite.dll", b"mf.dll"] {
+    for name in [
+        &b"mfplat.dll"[..],
+        b"mfreadwrite.dll",
+        b"mf.dll",
+        b"avrt.dll",
+    ] {
         assert!(!has(name), "{}", String::from_utf8_lossy(name));
     }
     Ok(())

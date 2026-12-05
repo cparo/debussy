@@ -8,7 +8,7 @@ and recording. Intel Macs are not supported ([ADR-0188](../adrs/0188-debussy-sup
 
 Each system has its own platform crate, `macos_platform` or `windows_platform`, and its own rules
 below where the two differ (see `docs/architecture/crates.md` "Dependency rules"). On Windows, audio
-devices and MIDI devices report that they are not available.
+devices have outputs only, and MIDI devices report that they are not available.
 
 ## Compressed audio codecs
 
@@ -65,6 +65,34 @@ callback pushes samples into a lock-free ring of 4 buffers; the output callback 
 (silence for any shortfall) and runs the audio callback with both. The input latency reported
 includes the frames waiting in the ring ([ADR-0052](../adrs/0052-a-duplex-stream-is-two-cpal-streams-joined-by-a.md)).
 
+A device states its own rate if the system converts other rates for it; its buffer sizes are then
+those at that rate, and last as long at any other. A system's buffer larger than the one a stream was
+opened with reaches the audio callback in blocks no larger than that one
+([ADR-0205](../adrs/0205-windows-audio-and-midi-share-the-performance.md)).
+
+## Windows audio output
+
+Outputs go through `cpal`'s WASAPI host, always in shared mode. A stream runs at the device's own
+period, about 10 ms, at any rate: that period is the buffer size listed, asked for and reported.
+Input channels are not offered. A project at another rate than the device's is converted by Windows'
+resampler, and the app says so on the status line and in the device menu. Recording at another rate
+than the input's own must be refused, naming both rates and the Windows setting to change
+([ADR-0202](../adrs/0202-windows-audio-runs-in-shared-mode-at-its-own.md)).
+
+Each audio thread registers itself with MMCSS as "Pro Audio", once, at the start of its first
+callback; nothing else Debussy does there is a system call. `avrt.dll` is loaded when a stream is
+opened and is never linked. If it is missing or Windows refuses, the stream runs on at a normal
+priority. The registration ends when the stream does, on that thread. `cpal`'s `realtime` feature
+must stay off
+([ADR-0203](../adrs/0203-windows-audio-threads-register-with-mmcss-once-on.md)).
+
+A stream is lost, and its engine rebuilt ([Files and devices](user-interface.md#files-and-devices)),
+when its device goes or its format is changed in Sound settings. One opened because its device is
+the default output, and not because the user chose it, is lost too when another device becomes the
+default. A panic in `cpal` while listing or opening devices is an error, and leaves out a device that
+was being read; `windows_platform` does not compile with `panic = "abort"`
+([ADR-0204](../adrs/0204-a-windows-stream-that-was-not-chosen-stops-when.md)).
+
 ## MIDI devices
 
 On macOS, MIDI endpoints are listed, followed and opened through CoreMIDI, used only inside
@@ -75,7 +103,9 @@ protocol. An endpoint is identified by its CoreMIDI unique ID. An open input rec
 when its endpoint returns, and reports a stopped stream while it is gone; an output looks its
 endpoint up on every send and fails while it is offline. A stream's audio callback is given its
 host time, in the same nanoseconds as MIDI timestamps; on macOS a `cpal` stream instant is that
-clock.
+clock. On Windows the clock is the performance counter, cut to whole units of 100 ns before it is
+made nanoseconds, as in a `cpal` stream instant; every host time there is made in
+`windows_platform`'s `clock` module ([ADR-0205](../adrs/0205-windows-audio-and-midi-share-the-performance.md)).
 
 MIDI input is untrusted. Only MIDI 1.0 channel voice messages that `midi::Message` accepts are
 kept; system messages, SysEx, utility and MIDI 2.0 messages, and invalid or truncated ones are

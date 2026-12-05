@@ -48,7 +48,7 @@ impl MidiDevices for WindowsMidi {
     }
 
     fn host_nanos(&self) -> u64 {
-        match self.never {}
+        crate::clock::host_nanos()
     }
 }
 

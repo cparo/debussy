@@ -336,10 +336,12 @@ impl Services for Fake {
             DeviceChoice {
                 id: "a".into(),
                 name: "Built-in".into(),
+                converts_to: None,
             },
             DeviceChoice {
                 id: "b".into(),
                 name: "Interface".into(),
+                converts_to: None,
             },
         ];
         choices.extend(self.calls.borrow().plugged.iter().cloned());
@@ -949,6 +951,7 @@ fn test_export_and_device_choice() -> Result<(), Box<dyn Error>> {
     let interface = DeviceChoice {
         id: "b".into(),
         name: "Interface".into(),
+        converts_to: None,
     };
     app.update(Message::Play);
     block(&mut processor)?;
@@ -2791,6 +2794,7 @@ fn test_opening_the_device_dropdown_rereads_the_devices() -> Result<(), Box<dyn 
     calls.borrow_mut().plugged.push(DeviceChoice {
         id: "c".into(),
         name: "M6".into(),
+        converts_to: None,
     });
     app.update(Message::RefreshDevices);
     assert_eq!(app.status(), Some("Arm a track to record."));
@@ -3064,12 +3068,36 @@ fn test_click_dialog_stays_open_for_its_own_controls() -> Result<(), Box<dyn Err
 }
 
 #[test]
+fn test_a_device_the_system_converts_for_is_pointed_out() -> Result<(), Box<dyn Error>> {
+    let (mut app, _processor, calls, _) = app()?;
+    let speakers = DeviceChoice {
+        id: "speakers".into(),
+        name: "Speakers".into(),
+        converts_to: Some(44_100),
+    };
+    calls.borrow_mut().plugged.push(speakers.clone());
+    app.update(Message::OpenMenu(Menu::Device));
+    let _ = app.view();
+    assert_eq!(app.status(), None, "it is not in use");
+    app.update(Message::Device(speakers));
+    assert_eq!(
+        app.status(),
+        Some("Speakers runs at 44.1 kHz: the system converts this project's 48 kHz for it.")
+    );
+    let built_in = app.device_choices()[0].clone();
+    app.update(Message::Device(built_in));
+    assert_eq!(app.status(), None);
+    Ok(())
+}
+
+#[test]
 fn test_device_menu_rereads_the_devices_when_opened() -> Result<(), Box<dyn Error>> {
     let (mut app, _processor, calls, _) = app()?;
     let before = app.device_choices().len();
     calls.borrow_mut().plugged.push(DeviceChoice {
         id: "usb".into(),
         name: "USB Interface".into(),
+        converts_to: None,
     });
     app.update(Message::OpenMenu(Menu::Device));
     assert_eq!(app.menu(), Some(Menu::Device));
