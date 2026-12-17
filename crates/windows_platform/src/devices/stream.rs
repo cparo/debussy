@@ -358,6 +358,7 @@ mod tests {
     use audio_buffers::{CaptureFormat, capture_ring};
     use cpal::{InputStreamTimestamp, OutputStreamTimestamp, StreamInstant};
     use platform_interfaces::{Buffers, DeviceId};
+    use realtime_guard::assert_realtime;
     use std::sync::Mutex;
 
     /// Notes each block's frames and host time, and plays 0.5.
@@ -433,6 +434,13 @@ mod tests {
     /// The two threads of a stereo duplex stream at 48 kHz in periods of 480 frames, on an input of
     /// three channels, with what is reported and recorded.
     fn duplex() -> (InputThread, OutputThread, Arc<Shared>, Arc<Mutex<Vec<f32>>>) {
+        let tape = Arc::default();
+        let (input, output, shared) = duplex_with(Box::new(Tape(Arc::clone(&tape))));
+        (input, output, shared, tape)
+    }
+
+    /// The two threads of [`duplex`], giving `callback` what is recorded.
+    fn duplex_with(callback: Box<dyn AudioCallback>) -> (InputThread, OutputThread, Arc<Shared>) {
         let config = StreamConfig {
             device: DeviceId("x".into()),
             sample_rate: 48_000,
@@ -446,12 +454,11 @@ mod tests {
             packet_frames: 480,
             block_frames: 480,
         });
-        let (shared, tape) = (Arc::new(Shared::default()), Arc::default());
+        let shared = Arc::new(Shared::default());
         let sink = InputSink::Output(writer);
         let input = InputThread::new(3, 48_000, Arc::clone(&shared), sink);
-        let callback = Box::new(Tape(Arc::clone(&tape)));
         let output = OutputThread::new(&config, Arc::clone(&shared), callback, Some(reader));
-        (input, output, shared, tape)
+        (input, output, shared)
     }
 
     /// Runs `input` and `output` in turns of 10 ms, from the one numbered `from`, with packet `lost`
@@ -618,5 +625,142 @@ mod tests {
             );
             assert!(shared.take().is_none());
         }
+    }
+
+    /// Plays 0.25 and counts the frames it is given, without allocating or locking, so that the
+    /// real-time guard sees only what the audio threads do.
+    struct Counter(Arc<AtomicU64>);
+
+    impl AudioCallback for Counter {
+        fn process(&mut self, buffers: Buffers<'_>) {
+            buffers.output.fill(0.25);
+            self.0.fetch_add(buffers.frames as u64, Ordering::Relaxed);
+        }
+    }
+
+    /// Joins `thread`, which runs audio-thread code under the guard.
+    fn join(thread: std::thread::JoinHandle<()>) -> Result<(), String> {
+        thread
+            .join()
+            .map_err(|_| "the audio thread allocated, freed or panicked".to_owned())
+    }
+
+    /// The output's thread, its first call and the registration with MMCSS in it included, makes no
+    /// allocator call (ADR-0226).
+    #[test]
+    fn test_output_thread_run_is_realtime_safe() -> Result<(), String> {
+        let config = StreamConfig {
+            device: DeviceId("x".into()),
+            sample_rate: 48_000,
+            buffer_frames: 480,
+            input_channels: 0,
+            output_channels: 2,
+        };
+        let frames = Arc::new(AtomicU64::new(0));
+        let callback = Box::new(Counter(Arc::clone(&frames)));
+        let mut thread = OutputThread::new(&config, Arc::default(), callback, None);
+        // On a thread of its own, as it changes the thread's priority.
+        join(std::thread::spawn(move || {
+            let mut data = vec![0.0; 1056 * 2];
+            // Two periods and more at first, then one at a time.
+            for turn in 0..50 {
+                let size = if turn == 0 { 1056 } else { 480 };
+                let data = &mut data[..size * 2];
+                let at = OutputStreamTimestamp {
+                    callback: instant(turn * 10),
+                    playback: instant(turn * 10 + 22),
+                };
+                assert_realtime(|| thread.run(data, at));
+            }
+            assert!(data.iter().all(|&s| s == 0.25));
+        }))?;
+        assert_eq!(frames.load(Ordering::Relaxed), 1056 + 49 * 480);
+        Ok(())
+    }
+
+    /// Both threads of a duplex stream make no allocator call, through a lost packet and an input
+    /// that then stops (ADR-0226).
+    #[test]
+    fn test_duplex_threads_run_are_realtime_safe() -> Result<(), String> {
+        let frames = Arc::new(AtomicU64::new(0));
+        let (mut input, mut output, shared) = duplex_with(Box::new(Counter(Arc::clone(&frames))));
+        // Each on a thread of its own, in turns, as the two run on Windows.
+        let (input_turn, output_turn) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+        let (to_input, at_input) = input_turn;
+        let (to_output, at_output) = output_turn;
+        let input = std::thread::spawn(move || {
+            let packet = vec![0.5; 480 * 3];
+            for turn in at_input {
+                if turn == 50 {
+                    assert_realtime(|| input.shared.stop_input(ErrorKind::Xrun));
+                } else {
+                    let at = InputStreamTimestamp {
+                        capture: instant(turn * 10),
+                        callback: instant(turn * 10 + 13),
+                    };
+                    assert_realtime(|| input.run(&packet, at));
+                }
+                if to_output.send(turn).is_err() {
+                    return;
+                }
+            }
+        });
+        let output = std::thread::spawn(move || {
+            let mut played = vec![0.0; 960];
+            let mut run = |millis: u64| {
+                let at = OutputStreamTimestamp {
+                    callback: instant(millis),
+                    playback: instant(millis + 22),
+                };
+                assert_realtime(|| output.run(&mut played, at));
+            };
+            for turn in 0..100 {
+                if to_input.send(turn).is_err() || at_output.recv().is_err() {
+                    return;
+                }
+                run(turn * 10 + 15);
+            }
+            drop(to_input);
+            // The input has stopped: the output goes on, and finds that out.
+            for turn in 100..160 {
+                run(turn * 10 + 15);
+            }
+        });
+        join(input)?;
+        join(output)?;
+        assert_eq!(frames.load(Ordering::Relaxed), 160 * 480);
+        assert!(shared.wait_for_input(Duration::ZERO).is_ok());
+        let error = shared.take();
+        assert!(
+            matches!(&error, Some(Error::StreamStopped(m)) if m.contains("the input")),
+            "{error:?}"
+        );
+        Ok(())
+    }
+
+    /// An input's thread that gives the callback its packets itself makes no allocator call
+    /// (ADR-0226).
+    #[test]
+    fn test_input_thread_run_alone_is_realtime_safe() -> Result<(), String> {
+        let frames = Arc::new(AtomicU64::new(0));
+        let sink = InputSink::Callback {
+            callback: Box::new(Counter(Arc::clone(&frames))),
+            max_frames: 100,
+        };
+        let shared = Arc::new(Shared::default());
+        let mut input = InputThread::new(2, 48_000, Arc::clone(&shared), sink);
+        join(std::thread::spawn(move || {
+            let packet = vec![0.25; 960];
+            for turn in 0..50 {
+                let at = InputStreamTimestamp {
+                    capture: instant(turn * 10),
+                    callback: instant(turn * 10 + 10),
+                };
+                assert_realtime(|| input.run(&packet, at));
+            }
+        }))?;
+        assert_eq!(frames.load(Ordering::Relaxed), 50 * 480);
+        assert_eq!(shared.latency().input_frames, 480);
+        Ok(())
     }
 }

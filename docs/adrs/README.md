@@ -249,4 +249,5 @@ deliberately separate from, the [architectural specs](../architecture/README.md)
 | [ADR-0223](0223-one-job-publishes-a-release-once-both-systems-zips.md) | One job publishes a release once both systems' zips are built | Accepted | [Releases](../architecture/platform.md#releases) |
 | [ADR-0224](0224-the-windows-zip-holds-one-folder-and-is-run-in-ci.md) | The Windows zip holds one folder and is run in CI, and unfinished notes stop a release | Accepted | [Releases](../architecture/platform.md#releases) |
 | [ADR-0225](0225-a-deleted-version-is-not-recorded-so-one-whose.md) | A deleted version is not recorded, so one whose file stays held can come back | Accepted | [Saving](../architecture/project.md#saving) |
+| [ADR-0226](0226-windows-platform-tests-its-audio-threads-under-the.md) | windows_platform tests its audio threads under the real-time guard | Accepted | [Real-time thread](../architecture/engine.md#real-time-thread) |
 

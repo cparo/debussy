@@ -33,3 +33,9 @@ mod sys;
 pub use codecs::WindowsCodecs;
 pub use devices::WindowsDevices;
 pub use midi_devices::WindowsMidi;
+
+// The unit tests run under the real-time guard's allocator, which the audio threads' tests need
+// (ADR-0226). It only counts while a test has marked its thread real-time.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: realtime_guard::GuardAllocator = realtime_guard::GuardAllocator;
