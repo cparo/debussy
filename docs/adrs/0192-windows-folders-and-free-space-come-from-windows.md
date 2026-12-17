@@ -1,7 +1,7 @@
 # ADR-0192 — Windows folders and free space come from Windows Runtime classes, and settings stay in local app data
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #236
 - **Architecture:** [Folders](../architecture/platform.md#folders)

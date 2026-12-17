@@ -1,7 +1,7 @@
 # ADR-0212 — Windows MIDI input times come from a fixed origin and are kept near their arrival
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #243
 - **Architecture:** [Windows MIDI devices](../architecture/platform.md#windows-midi-devices)

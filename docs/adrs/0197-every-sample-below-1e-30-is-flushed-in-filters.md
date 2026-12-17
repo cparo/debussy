@@ -1,7 +1,7 @@
 # ADR-0197 — Every sample below 1e-30 is flushed in filters, delay lines, node inputs and loaded audio
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #238
 - **Architecture:** [Subnormal floats](../architecture/engine.md#subnormal-floats)

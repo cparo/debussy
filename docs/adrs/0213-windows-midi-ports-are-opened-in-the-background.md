@@ -1,7 +1,7 @@
 # ADR-0213 — Windows MIDI ports are opened in the background and shared
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #243
 - **Architecture:** [Windows MIDI devices](../architecture/platform.md#windows-midi-devices)

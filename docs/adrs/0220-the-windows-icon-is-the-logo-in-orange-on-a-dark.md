@@ -1,7 +1,7 @@
 # ADR-0220 — The Windows icon is the logo in orange on a dark tile
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #245
 - **Architecture:** [Windows program](../architecture/platform.md#windows-program)

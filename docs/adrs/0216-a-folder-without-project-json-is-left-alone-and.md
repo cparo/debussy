@@ -1,7 +1,7 @@
 # ADR-0216 — A folder without project.json is left alone and nothing is saved inside a project
 
 - **Status:** Accepted
-- **Decided by:** agent, unratified
+- **Decided by:** agent, ratified by Chris Paro
 - **Date:** 2026-12-03
 - **Issue:** #244
 - **Architecture:** [Choosing a project](../architecture/startup.md#choosing-a-project)

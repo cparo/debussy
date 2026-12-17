@@ -248,7 +248,9 @@ create, rename or delete a file that another program holds, it is tried again
 ([ADR-0193](../adrs/0193-saving-on-windows-syncs-files-but-not-folders-and.md)), for at most one second over all the files of
 one save, opening, cleanup or archive. A deleted version whose file still cannot be removed fails the
 save, after all else is saved, and is tried again by the next save and on closing
-([ADR-0195](../adrs/0195-held-files-are-waited-for-one-second-and-the-disk.md)).
+([ADR-0195](../adrs/0195-held-files-are-waited-for-one-second-and-the-disk.md)). The deletion is not
+recorded: if the file outlasts that, the version is back on the next open
+([ADR-0225](../adrs/0225-a-deleted-version-is-not-recorded-so-one-whose.md)).
 
 The interface saves the project after every change to the state or the named versions, including
 undo and redo; it has no explicit save ([ADR-0067](../adrs/0067-the-project-is-saved-after-every-edit.md)).
