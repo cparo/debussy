@@ -3713,6 +3713,7 @@ dependencies = [
  "audio_buffers",
  "cpal",
  "platform_interfaces",
+ "realtime_guard",
  "windows 0.62.2",
 ]
 

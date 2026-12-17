@@ -51,7 +51,8 @@ transport or recording ([ADR-0034](../adrs/0034-disk-streaming-reads-2-s-ahead-o
 Code reachable from the audio callback must be tested inside the real-time guard, which fails the
 test on any heap allocation or deallocation on the guarded thread. The guard lives in its own
 test-support crate, which is the only place its `unsafe` global allocator may exist, and is used
-only as a dev-dependency.
+only as a dev-dependency. `windows_platform`'s audio threads are tested inside it, the first
+call of each included ([ADR-0226](../adrs/0226-windows-platform-tests-its-audio-threads-under-the.md)).
 
 Each crate containing real-time code must carry a `clippy.toml` whose `disallowed-types` and
 `disallowed-methods` ban locks (`Mutex`, `RwLock`, `Condvar`), file and network I/O, sleeping,
